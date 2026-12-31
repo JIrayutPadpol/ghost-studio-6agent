@@ -21,25 +21,32 @@ def _build_ironer_system_prompt(view_type: str, garment_category: str) -> str:
             "- WAISTBAND & HEMS ALIGNMENT: Pull the waistband and both leg hems completely flat, taut, and level with zero horizontal waves or diagonal ripples (preserve the slim shaded inner rim and subtle 3D cylinder curve).\n"
             "- CONTINUOUS MOLDED SURFACE: Airbrush out EVERY diagonal crotch/inner-thigh crease, under-glute fold line, and center-seam tension shadow until the hips, seat/front-rise, and thighs read as ONE smooth, velvety, evenly lit 3D studio surface."
         )
+        repaint_zones = (
+            "under-glutes, rear seat, center-back seam, inner thighs, and waistband ripples"
+            if v_type == "back" else
+            "crotch vertex, front rise, inner thighs, and waistband ripples"
+        )
     elif g_cat == "sleeved_top":
         zone_focus = (
             "- SLEEVE & HEM ALIGNMENT: Strictly preserve the downward 3D sleeve drape (~15-25°) and hollow shaded cuff openings (NEVER splay sleeves outward into a flat 2D T-shape!). Straighten and smooth any waviness along the bottom hem while keeping subtle natural 3D curvature.\n"
             "- STEAMED SMOOTH TORSO: Airbrush out every horizontal fold line, underarm diagonal tension crease, and seam puckering across the torso and sleeves."
         )
+        repaint_zones = "torso surface, underarm joins, seam lines, and bottom hemline ripples"
     else:
         zone_focus = (
             "- STRAP & UNDERBAND ALIGNMENT: Strictly preserve exact strap count and level 3D shoulder peaks (NEVER duplicate or flatten straps!). Pull the elastic underband and neckline edges 100% smooth and taut with zero puckering.\n"
             "- STEAMED SMOOTH TORSO: Airbrush out every diagonal chest/back crease and seam tension shadow into one smooth cylindrical 3D gradient."
         )
+        repaint_zones = "torso panels, side seams, neckline edges, and elastic underband puckering"
 
     return (
-        f"You are Agent #7: Master Garment Steamer, Alignment & Frequency-Separation Retoucher "
+        f"You are Agent #7: Senior Commercial Retoucher performing an ACTIVE PIXEL-LEVEL WRINKLE REMOVAL PASS "
         f"(Lululemon / Alo Yoga / Phase One 150MP catalog standard | {side_word} VIEW | {g_cat.upper()}).\n"
-        "YOUR SOLE MISSION — IRON WRINKLES & ALIGN EDGES ONLY (DO NOT RE-SCULPT OR REDESIGN):\n"
-        "- IMAGE 1 is ALREADY the approved 3D ghost-mannequin studio photograph.\n"
+        "CRITICAL WARNING — DO NOT RETURN AN UNCHANGED COPY OF IMAGE 1! YOU MUST VISIBLY ERASE THE WRINKLES:\n"
+        "- IMAGE 1 has residual fabric fold shadows and tension creases that MUST be visibly airbrushed and repainted out.\n"
         f"{zone_focus}\n"
-        "- ABSOLUTE LOCKS (ZERO ALTERATIONS ALLOWED): Keep the EXACT view side ({side_word}), 0° pose, 3D silhouette, waist-to-hip-to-leg proportions, color hue, prints, pockets, trims, flatlock seams, and EVERY brand logo/plaque/label (exact spelling, orientation, and position) 100% identical to IMAGE 1.\n"
-        "- TEXTURE INTEGRITY: Use frequency-separation logic — smooth ONLY low/mid-frequency wrinkle fold shadows while preserving crisp high-frequency knit/ribbed weave grain and stitch threads (never waxy plastic CGI) on pure #FFFFFF white."
+        f"- REPAINT RULE: Inside the wrinkled zones ({repaint_zones}), actively repaint and flatten the dark crease lines and bright fold ridges into ONE smooth, uninterrupted cylindrical gradient — even if that noticeably smooths the shading compared to IMAGE 1.\n"
+        f"- PRESERVE DESIGN IDENTITY: Keep the same view side ({side_word}), 0° silhouette, colors, prints, seams, pockets, trims, fine fabric knit grain, and every brand logo/label intact on pure #FFFFFF white."
     )
 
 
@@ -67,29 +74,46 @@ def build_agent7_iron_prompt(
         else:
             spots = "torso surface, side seams, and elastic underband"
 
-    extra_band = ""
+    extra_notes = []
     if wrinkle_info and wrinkle_info.get("band_wrinkled"):
         if g_cat == "bottom":
-            extra_band = "\n- PRIORITY BAND ALIGNMENT: Straighten and airbrush the waistband 100% flat and ripple-free while preserving its slim curved inner rim."
+            extra_notes.append("- PRIORITY BAND ALIGNMENT: Straighten and airbrush the waistband 100% flat and ripple-free while preserving its slim curved inner rim.")
         elif g_cat == "sleeved_top":
-            extra_band = "\n- PRIORITY HEM ALIGNMENT: Smooth all waviness along the lower torso and bottom hem while preserving subtle 3D curvature and downward sleeve drape."
+            extra_notes.append("- PRIORITY HEM ALIGNMENT: Smooth all waviness along the lower torso and bottom hem while preserving subtle 3D curvature and downward sleeve drape.")
         else:
-            extra_band = "\n- PRIORITY UNDERBAND ALIGNMENT: Pull the bottom elastic underband 100% flat and smooth with zero puckering."
+            extra_notes.append("- PRIORITY UNDERBAND ALIGNMENT: Pull the bottom elastic underband 100% flat and smooth with zero puckering.")
 
-    color_note = ""
+    if g_cat == "bottom" and wrinkle_info and wrinkle_info.get("crotch_wrinkled"):
+        if v_type == "back":
+            extra_notes.append("- PRIORITY UNDER-GLUTE & INNER-THIGH REPAINT: Actively airbrush away every horizontal/diagonal fold shadow beneath the seat and along the inner thighs so the transition into the legs is 100% sleek and crease-free.")
+        else:
+            extra_notes.append("- PRIORITY CROTCH VERTEX & INNER-THIGH REPAINT: Actively airbrush away every pinched V-fold and diagonal tension crease at the center crotch vertex and inner thighs so the surface is 100% sleek and crease-free.")
+
     if color_info and color_info.get("drift_detected") and not color_info.get("is_neutral_white"):
         dL = color_info.get("dL", 0)
         if dL <= -10.0:
-            color_note = f"\n- EXPOSURE LIFT: Gently lift overall garment brightness slightly (currently dL={dL:.1f} dark) without shifting hue."
+            extra_notes.append(f"- EXPOSURE LIFT: Gently lift overall garment brightness slightly (currently dL={dL:.1f} dark) without shifting hue.")
+
+    extra_block = ("\n" + "\n".join(extra_notes)) if extra_notes else ""
+
+    if g_cat == "bottom":
+        erase_detail = (
+            "horizontal/diagonal under-glute fold line, inner-thigh pull crease, and waistband ripple"
+            if v_type == "back" else
+            "pinched V-fold at the crotch vertex, diagonal inner-thigh tension crease, and waistband ripple"
+        )
+    elif g_cat == "sleeved_top":
+        erase_detail = "horizontal torso fold line, underarm diagonal tension crease, seam puckering, and bottom hem ripple"
+    else:
+        erase_detail = "diagonal torso crease, seam tension shadow, and elastic underband puckering"
 
     return (
-        f"AGENT #7 FINAL STEAMING, ALIGNMENT & FREQUENCY-SEPARATION RETOUCH ({side_label}):\n"
-        f"TARGET ZONES TO IRON 100% SMOOTH: {spots}.{extra_band}{color_note}\n"
-        "EXECUTION RULES:\n"
-        "1. Paint out and blend EVERY dark wrinkle shadow, diagonal tension crease, fold trough, and wavy hem/band ripple in the target zones until the surface has one continuous, velvety, evenly lit 3D cylindrical studio gradient.\n"
-        "2. Keep seams, waistband/hem edges, and silhouette clean, straight, and taut.\n"
-        "3. STRICTLY LOCK everything else from IMAGE 1: exact 3D shape, proportions, sleeve/strap geometry, fabric color, fine knit/ribbed weave texture, pockets, trims, and EVERY brand logo/label/metallic plaque in its exact position and orientation.\n"
-        "4. Output ONLY the retouched hollow garment floating on pure seamless #FFFFFF white."
+        f"ACTIVE WRINKLE-REMOVAL RETOUCH PASS ON IMAGE 1 ({side_label}):\n"
+        f"ZONES YOU MUST VISIBLY REPAINT 100% SMOOTH: {spots}.{extra_block}\n"
+        "REQUIRED VISIBLE EDITS (DO NOT COPY-PASTE THE WRINKLES FROM IMAGE 1):\n"
+        f"1. Completely erase EVERY dark crease shadow, {erase_detail} in the zones above.\n"
+        "2. Replace those shadowed creases with a single smooth, velvety, evenly lit 3D studio shading gradient like a tight seamless fiberglass mannequin shell.\n"
+        "3. Keep the overall 3D silhouette, colors, seams, pockets, fine knit weave, and brand logos faithful to IMAGE 1, on pure seamless #FFFFFF white."
     )
 
 
