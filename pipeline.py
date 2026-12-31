@@ -259,6 +259,33 @@ def run_6agent_pipeline(
                 v_type, g_cat, color_info["summary"], wrinkle_info["summary"], meter,
             )
             t_qa = time.time() - t_qa_start
+
+            # --- CV Hard-Gate: ห้าม QA ปล่อยผ่านถ้า CV จับรอยยับได้ (บังคับรีทัชรอบถัดไป) ---
+            cv_wrinkled = bool(wrinkle_info.get("wrinkle_detected") or wrinkle_info.get("band_wrinkled"))
+            if cv_wrinkled and n < max_attempts:
+                # กดคะแนนต่ำกว่า MIN_3D_GHOST_PASS (22) แต่ >= 14 เพื่อให้รอบถัดไปใช้ REFINE_IN_CHAT รีทัชเฉพาะจุด
+                v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 18)
+                extra_spots = []
+                if wrinkle_info.get("band_wrinkled"):
+                    extra_spots.append("waistband (pull 100% drum-tight & flat, zero ripples)")
+                if wrinkle_info.get("wrinkle_detected"):
+                    if g_cat == "bottom":
+                        extra_spots.append("glutes, under-glutes, vertical center seam, and inner-thigh/crotch area (iron 100% smooth, zero fold shadows)")
+                    else:
+                        extra_spots.append("torso/body surface (iron 100% smooth, zero fold shadows)")
+                spot_text = "; ".join(extra_spots)
+                if not v.wrinkle_locations_seen or "NONE" in v.wrinkle_locations_seen.upper():
+                    v.wrinkle_locations_seen = f"CV_DETECTED: {spot_text}"
+                else:
+                    v.wrinkle_locations_seen += f" | CV_DETECTED: {spot_text}"
+                fix_cmd = f"IRON 100% SMOOTH (DRUM-TIGHT): Eliminate all remaining wrinkles/creases at {spot_text}. Keep 3D silhouette, rib texture, and trims locked."
+                if color_info.get("drift_detected") and color_info.get("dL", 0) <= -10:
+                    fix_cmd += f" Also brighten garment exposure back to match IMAGE 1 (currently dL={color_info['dL']:.1f} too dark)."
+                v.surgical_fix_command = (
+                    fix_cmd if (not v.surgical_fix_command or "approved" in v.surgical_fix_command.lower())
+                    else f"{v.surgical_fix_command} | {fix_cmd}"
+                )
+
             sc = calc_score(v)
             passed = is_hard_pass(v)
             latest_v = v
