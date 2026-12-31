@@ -56,6 +56,7 @@ def build_agent7_iron_prompt(
     garment_category: str,
     view_type: str = "front",
     color_info: dict = None,
+    logo_entries: str = "",
 ) -> str:
     v_type = normalize_view_type(view_type)
     g_cat = normalize_garment_category(garment_category)
@@ -94,6 +95,12 @@ def build_agent7_iron_prompt(
         if dL <= -10.0:
             extra_notes.append(f"- EXPOSURE LIFT: Gently lift overall garment brightness slightly (currently dL={dL:.1f} dark) without shifting hue.")
 
+    clean_logos = (logo_entries or "").strip()
+    if clean_logos and clean_logos.upper() != "NONE":
+        extra_notes.append(
+            f"- PROTECTED LOGOS & INNER TAGS (DO NOT BLUR, ERASE, OR REPAINT OVER THESE AREAS): {clean_logos}"
+        )
+
     extra_block = ("\n" + "\n".join(extra_notes)) if extra_notes else ""
 
     if g_cat == "bottom":
@@ -126,6 +133,7 @@ def run_agent7_ironer(
     meter: Meter,
     image_size: str = IMAGE_SIZE,
     color_info: dict = None,
+    logo_entries: str = "",
 ):
     """Agent #7: ช่างรีดผ้าและจัดขอบให้ตรง (รับเฉพาะภาพ 3D ที่ปั้นเสร็จแล้ว ตัดภาพดิบที่ยับออก 100%)"""
     v_type = normalize_view_type(view_type)
@@ -148,7 +156,7 @@ def run_agent7_ironer(
 
     chat = client.chats.create(model=EDIT_MODEL, config=cfg)
     iron_prompt = build_agent7_iron_prompt(
-        prev_verdict, wrinkle_info, garment_category, view_type=v_type, color_info=color_info
+        prev_verdict, wrinkle_info, garment_category, view_type=v_type, color_info=color_info, logo_entries=logo_entries
     )
     packed = pack_contents_fast([best_img, iron_prompt], jpeg_quality=98)
     resp = call_image_gen_guarded(

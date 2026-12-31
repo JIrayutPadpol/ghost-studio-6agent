@@ -276,6 +276,10 @@ def run_6agent_pipeline(
         )
         cv_twisted = bool(wrinkle_info.get("pose_twisted"))
         cv_flat_sleeve = bool(wrinkle_info.get("flat_sleeve_cv"))
+        cv_severely_wrinkled = (
+            cv_wrinkled
+            and (wrinkle_info.get("p95", 0.0) >= 8.0 or wrinkle_info.get("wb_p95", 0.0) >= 8.0)
+        )
         t_qa_start = time.time()
         try:
             v = run_agent6_qa(
@@ -309,8 +313,13 @@ def run_6agent_pipeline(
                     "with cylindrical arms and shaded hollow cuffs — NEVER splayed sideways in a wide 2D T-shape!"
                 )
             elif cv_wrinkled:
-                # กดคะแนนต่ำกว่า MIN_3D_GHOST_PASS (22) แต่ >= 14 เพื่อให้ส่งไม้ต่อให้ Agent #7 รีดปิดจบได้แม้เป็นรอบสุดท้าย!
-                v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 18)
+                # ถ้ายับหนักระดับก๊อปภาพดิบ (p95 >= 8.0 หรือ wb_p95 >= 8.0) ให้กด <= 12 เพื่อบังคับ RESET_FRESH แทนการรีทัชภาพยับ
+                if cv_severely_wrinkled and n < max_attempts:
+                    v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 12)
+                    v.critical_defect = True
+                else:
+                    # ถ้ายับระดับกลาง/น้อย กด <= 18 แต่ >= 14 เพื่อส่งไม้ต่อให้ Agent #7 รีดปิดจบได้แม้เป็นรอบสุดท้าย!
+                    v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 18)
                 extra_spots = []
                 if wrinkle_info.get("band_wrinkled"):
                     if g_cat == "bottom":
@@ -404,7 +413,7 @@ def run_6agent_pipeline(
         if passed:
             break
 
-        # ถ้าทรง 3D + โลโก้ + สีผ่านหมดแล้ว เหลือแค่รอยยับ -> ไม่ต้องให้ Agent #5 วนซ้ำ ส่งไม้ต่อให้ Agent #7 รีดปิดจบเลย
+        # ถ้าทรง 3D + โลโก้ + สีผ่านหมดแล้ว เหลือแค่รอยยับ (และไม่ได้ยับเละระดับ >= 8.0) -> ส่งไม้ต่อให้ Agent #7 รีดปิดจบเลย
         cur_flat_sleeve = _is_flat_sleeve_fail(v, g_cat)
         ready_for_agent7 = (
             bool(v.view_side_match)
@@ -416,6 +425,7 @@ def run_6agent_pipeline(
             and not cur_flat_sleeve
             and not cv_flat_sleeve
             and not cv_twisted
+            and not cv_severely_wrinkled
             and (cv_wrinkled or has_reported_wrinkles(v))
         )
         if ready_for_agent7:
@@ -426,7 +436,7 @@ def run_6agent_pipeline(
             print(f"⏹️ [{job_label}] หยุดวนซ้ำอัตโนมัติ (ไม่ดีขึ้น 2 รอบติด) -> ส่งมอบรอบที่ดีที่สุด ({best_score}/10)")
             break
 
-        # วางแผนกลยุทธ์รอบถัดไป (ถ้าพลิกด้านหน้า/หลัง กางเกงยืนบิด หรือแขนกาง flat-lay ให้บังคับ RESET_FRESH ทันที)
+        # วางแผนกลยุทธ์รอบถัดไป (ถ้าพลิกด้านหน้า/หลัง กางเกงยืนบิด แขนกาง flat-lay หรือยับจัด >= 8.0 ให้บังคับ RESET_FRESH ทันที)
         if n < max_attempts:
             strap_dup = is_strap_duplication_failure(v)
             cur_structure_good = (
@@ -438,6 +448,11 @@ def run_6agent_pipeline(
                 and not cur_flat_sleeve
                 and not cv_flat_sleeve
                 and not cv_twisted
+                and not cv_severely_wrinkled
+            )
+            best_severely_wrinkled = (
+                (best_wrinkle_info or {}).get("p95", 0.0) >= 8.0
+                or (best_wrinkle_info or {}).get("wb_p95", 0.0) >= 8.0
             )
             best_structure_good = (
                 best_v is not None
@@ -449,6 +464,7 @@ def run_6agent_pipeline(
                 and not _is_flat_sleeve_fail(best_v, g_cat)
                 and not (best_wrinkle_info or {}).get("flat_sleeve_cv")
                 and not (best_wrinkle_info or {}).get("pose_twisted")
+                and not best_severely_wrinkled
             )
 
             if cur_structure_good and no_improve_streak == 0:
@@ -469,8 +485,8 @@ def run_6agent_pipeline(
         and best_v is not None
         and bool(best_v.view_side_match)
         and best_v.alignment_symmetry_pts >= 21
-        and best_v.anatomy_3d_depth_pts >= 14
-        and best_v.pattern_logo_fidelity_pts >= 22
+        and best_v.anatomy_3d_depth_pts >= 12
+        and best_v.pattern_logo_fidelity_pts >= 20
         and best_v.clean_white_studio_pts >= 20
         and not is_strap_duplication_failure(best_v)
         and not _is_flat_sleeve_fail(best_v, g_cat)
@@ -494,6 +510,7 @@ def run_6agent_pipeline(
                 best_img, best_v, best_wrinkle_info or {},
                 v_type, g_cat, meter,
                 image_size=target_img_size, color_info=best_color_info,
+                logo_entries=logo.logo_entries if logo.has_any_logo else "",
             )
             t7_gen = time.time() - t7_gen_start
             if jdir:
@@ -551,8 +568,8 @@ def run_6agent_pipeline(
             safe_preserve = (
                 bool(v7.view_side_match)
                 and v7.alignment_symmetry_pts >= 21
-                and v7.anatomy_3d_depth_pts >= 14
-                and v7.pattern_logo_fidelity_pts >= max(22, best_v.pattern_logo_fidelity_pts - 2)
+                and v7.anatomy_3d_depth_pts >= min(14, best_v.anatomy_3d_depth_pts)
+                and v7.pattern_logo_fidelity_pts >= min(22, best_v.pattern_logo_fidelity_pts)
                 and v7.clean_white_studio_pts >= 20
                 and not is_strap_duplication_failure(v7)
                 and not _is_flat_sleeve_fail(v7, g_cat)
