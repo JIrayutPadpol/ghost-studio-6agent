@@ -1,9 +1,11 @@
 from schemas import normalize_garment_category, normalize_view_type
 
 BRAND_TYPOGRAPHY_RULES = (
-    "MANDATORY 1:1 BRAND LOGO, PATCH & MARK LOCK (NEVER ERASE ANY LOGO):\n"
+    "MANDATORY 1:1 BRAND LOGO, PATCH & MARK LOCK (NEVER ERASE OR SHIFT ANY LOGO):\n"
     "- Reproduce EVERY visible brand logo, wordmark, subtle tonal/matte print, silicone/rubber patch, metallic bar/plaque, embroidery, inner neck tape, and woven tag verbatim from IMAGE 1 & IMAGE 2.\n"
-    "- Lock exact spelling, stylized/reversed letters, exact orientation (UPRIGHT vs intentionally 180° INVERTED — NEVER flip!), exact color/metallic finish, borders, stitching, micro-subtext, and exact position/scale (including side-edge partial wrap-around prints)."
+    "- BITMAP ORIENTATION LOCK: For intentionally 180° inverted/upside-down or stylized graphics, copy the exact visual letterforms and orientation verbatim as a 1:1 bitmap from IMAGE 1 & IMAGE 2 — NEVER re-typeset or auto-correct them right-side up!\n"
+    "- EXACT SEAM-ANCHORED PLACEMENT LOCK: Preserve exact vertical and horizontal distance from the nearest seam, collar, or hem (e.g., if a metal plaque sits directly 1-2 cm below the back collar seam in IMAGE 1, keep that exact 1-2 cm gap — NEVER let it drift lower onto the upper/mid back!).\n"
+    "- Lock exact spelling, color/metallic finish, borders, stitching, micro-subtext, and scale (including side-edge partial wrap-around prints)."
 )
 
 STUDIO_CAMERA_LIGHTING_SPEC = (
