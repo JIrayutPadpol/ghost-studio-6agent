@@ -198,7 +198,14 @@ def run_6agent_pipeline(
                 print(f"🔄 [{job_label} | Strategy: RESET_FRESH] ล้างห้องแชตถ่ายใหม่จากภาพ Raw ({v_type.upper()} | {target_img_size})")
                 chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
                 chat_has_context = False
-            qa_fb = format_qa_ticket(latest_v, n - 1, view_type=v_type) if latest_v is not None else ""
+            if latest_v is not None and is_strap_duplication_failure(latest_v):
+                qa_fb = (
+                    "CLEAN RETRY DIRECTIVE: Draw EXACTLY ONE single continuous strap per front/back anchor point "
+                    "(matching Dept 1 strap count), with BOTH shoulder peaks curving softly in 3D at the EXACT same horizontal Y-height. "
+                    "Copy every brand logo/patch verbatim from IMAGE 2."
+                )
+            else:
+                qa_fb = format_qa_ticket(latest_v, n - 1, view_type=v_type) if latest_v is not None else ""
             turn_prompt = build_fresh_shot_prompt(
                 pattern, textile, logo, tech_pack, g_cat, view_type=v_type, qa_feedback=qa_fb
             )
@@ -262,7 +269,13 @@ def run_6agent_pipeline(
         if jdir:
             save_debug_async(board_img, jdir / f"qa_board_attempt{n}")
 
-        cv_wrinkled = bool(wrinkle_info.get("wrinkle_detected") or wrinkle_info.get("band_wrinkled"))
+        cv_wrinkled = bool(
+            wrinkle_info.get("wrinkle_detected")
+            or wrinkle_info.get("band_wrinkled")
+            or wrinkle_info.get("crotch_wrinkled")
+        )
+        cv_twisted = bool(wrinkle_info.get("pose_twisted"))
+        cv_flat_sleeve = bool(wrinkle_info.get("flat_sleeve_cv"))
         t_qa_start = time.time()
         try:
             v = run_agent6_qa(
@@ -271,8 +284,32 @@ def run_6agent_pipeline(
             )
             t_qa = time.time() - t_qa_start
 
-            # --- CV Hard-Gate: ห้าม QA ปล่อยผ่านถ้า CV จับรอยยับได้ ---
-            if cv_wrinkled and n < max_attempts:
+            # --- CV Structural Hard-Gate: จับกางเกงยืนบิด & เสื้อแขนกาง 2D ทันที (บังคับ RESET_FRESH) ---
+            if cv_twisted:
+                v.alignment_symmetry_pts = min(v.alignment_symmetry_pts, 10)
+                v.critical_defect = True
+                v.zone_straps_symmetry = (
+                    f"FAIL: Twisted/hip-popped contrapposto pose detected by CV "
+                    f"(SymIoU={wrinkle_info.get('pose_iou')}, HemDiff={wrinkle_info.get('hem_diff_pct')}%, WaistTilt={wrinkle_info.get('wb_tilt_pct')}%)."
+                )
+                v.problems = "Twisted hip-popped pose / uneven leg hems and tilted waistband."
+                v.surgical_fix_command = (
+                    "REGENERATE STRAIGHT 0° SYMMETRICAL STANDING POSE: Both hips must have IDENTICAL left/right width, "
+                    "waistband strictly horizontal (0° tilt), and both leg hems at the EXACT same Y-height — ZERO weight shift or contrapposto twist!"
+                )
+            elif cv_flat_sleeve:
+                v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 10)
+                v.critical_defect = True
+                v.zone_collar_neck_tag = (
+                    f"FAIL: Sleeves splayed outward like a 2D flat-lay (CV W/H={wrinkle_info.get('top_wh_ratio')} >= 1.34)."
+                )
+                v.problems = "2D flat-lay splayed sleeves instead of 3D downward-draped sleeves."
+                v.surgical_fix_command = (
+                    "REGENERATE TRUE 3D GHOST MANNEQUIN: Drape BOTH sleeves steeply DOWNWARD (~10-20° close beside the torso) "
+                    "with cylindrical arms and shaded hollow cuffs — NEVER splayed sideways in a wide 2D T-shape!"
+                )
+            elif cv_wrinkled:
+                # กดคะแนนต่ำกว่า MIN_3D_GHOST_PASS (22) แต่ >= 14 เพื่อให้ส่งไม้ต่อให้ Agent #7 รีดปิดจบได้แม้เป็นรอบสุดท้าย!
                 v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 18)
                 extra_spots = []
                 if wrinkle_info.get("band_wrinkled"):
@@ -283,13 +320,13 @@ def run_6agent_pipeline(
                         extra_spots.append("lower torso and bottom hemline (iron 100% smooth with subtle 3D curvature, zero hem ripples)")
                     else:
                         extra_spots.append("elastic underband and lower hem (pull 100% flat & taut, zero puckering)")
-                if wrinkle_info.get("wrinkle_detected"):
+                if wrinkle_info.get("wrinkle_detected") or wrinkle_info.get("crotch_wrinkled"):
                     if g_cat == "bottom":
-                        v.zone_straps_symmetry = "FAIL: Fabric tension creases detected by CV on seat/crotch/inner thighs — airbrush smooth."
+                        v.zone_straps_symmetry = "FAIL: Fabric tension creases detected by CV on seat/under-glutes/crotch/inner thighs — airbrush smooth."
                         if v_type == "back":
-                            extra_spots.append("rear seat, upper thighs, vertical center seam, and inner-thigh/crotch area (render as ONE continuous taut surface with ZERO under-glute fold lines or diagonal crotch creases)")
+                            extra_spots.append("rear seat, under-glutes, vertical center seam, and inner-thigh/crotch area (repaint as ONE continuous taut surface with ZERO under-glute fold lines or diagonal crotch creases)")
                         else:
-                            extra_spots.append("front hips, front-rise/crotch, and inner-thigh area (render as ONE continuous taut surface with ZERO V-shaped crotch creases)")
+                            extra_spots.append("front hips, crotch vertex, and inner-thigh area (repaint as ONE continuous taut surface with ZERO V-shaped crotch creases)")
                     else:
                         extra_spots.append("torso/body surface and seam lines (iron 100% smooth, zero fold shadows)")
                 spot_text = "; ".join(extra_spots)
@@ -336,14 +373,25 @@ def run_6agent_pipeline(
         rec["score"] = sc
         rec["timings"] = {"gen": round(t_gen, 2), "board": round(t_board, 2), "qa": round(t_qa, 2)}
         rec["color_metrics"] = {k: color_info[k] for k in ("origL", "genL", "dL", "da", "db", "dChroma", "is_neutral_white", "drift_detected")}
-        rec["wrinkle_metrics"] = {k: wrinkle_info[k] for k in ("wei", "p95", "wb_p95", "tex", "ratio", "wrinkle_detected", "band_wrinkled", "status")}
+        rec["wrinkle_metrics"] = {
+            k: wrinkle_info.get(k) for k in (
+                "wei", "p95", "wb_p95", "crotch_p95", "crotch_p98", "dark_trough_p98",
+                "pose_iou", "hem_diff_pct", "top_wh_ratio", "tex", "ratio",
+                "wrinkle_detected", "band_wrinkled", "crotch_wrinkled", "pose_twisted", "flat_sleeve_cv", "status",
+            )
+        }
         rec["verdict"] = v.model_dump()
         rec["qa_ticket"] = format_qa_ticket(v, n, view_type=v_type)
 
-        cand_rank = (passed, bool(v.view_side_match), not v.critical_defect, raw_total(v))
+        cand_w = -(wrinkle_info.get("p95", 99.0) + wrinkle_info.get("wb_p95", 99.0) + wrinkle_info.get("crotch_p98", 0.0))
+        best_w = (
+            -(best_wrinkle_info.get("p95", 99.0) + best_wrinkle_info.get("wb_p95", 99.0) + best_wrinkle_info.get("crotch_p98", 0.0))
+            if best_wrinkle_info is not None else -999.0
+        )
+        cand_rank = (passed, bool(v.view_side_match), not v.critical_defect, raw_total(v), round(cand_w, 2))
         best_rank = (
-            (is_hard_pass(best_v), bool(best_v.view_side_match), not best_v.critical_defect, raw_total(best_v))
-            if best_v is not None else (-1, -1, -1, -1)
+            (is_hard_pass(best_v), bool(best_v.view_side_match), not best_v.critical_defect, raw_total(best_v), round(best_w, 2))
+            if best_v is not None else (-1, -1, -1, -1, -999.0)
         )
         if best_v is None or cand_rank > best_rank:
             best_img, best_v, best_score = cand, v, sc
@@ -366,6 +414,8 @@ def run_6agent_pipeline(
             and v.clean_white_studio_pts >= 20
             and not is_strap_duplication_failure(v)
             and not cur_flat_sleeve
+            and not cv_flat_sleeve
+            and not cv_twisted
             and (cv_wrinkled or has_reported_wrinkles(v))
         )
         if ready_for_agent7:
@@ -376,7 +426,7 @@ def run_6agent_pipeline(
             print(f"⏹️ [{job_label}] หยุดวนซ้ำอัตโนมัติ (ไม่ดีขึ้น 2 รอบติด) -> ส่งมอบรอบที่ดีที่สุด ({best_score}/10)")
             break
 
-        # วางแผนกลยุทธ์รอบถัดไป (ถ้าพลิกด้านหน้า/หลัง หรือแขนกาง flat-lay ให้บังคับ RESET_FRESH ทันที)
+        # วางแผนกลยุทธ์รอบถัดไป (ถ้าพลิกด้านหน้า/หลัง กางเกงยืนบิด หรือแขนกาง flat-lay ให้บังคับ RESET_FRESH ทันที)
         if n < max_attempts:
             strap_dup = is_strap_duplication_failure(v)
             cur_structure_good = (
@@ -386,6 +436,8 @@ def run_6agent_pipeline(
                 and v.clean_white_studio_pts >= 20
                 and not strap_dup
                 and not cur_flat_sleeve
+                and not cv_flat_sleeve
+                and not cv_twisted
             )
             best_structure_good = (
                 best_v is not None
@@ -395,6 +447,8 @@ def run_6agent_pipeline(
                 and best_v.clean_white_studio_pts >= 20
                 and not is_strap_duplication_failure(best_v)
                 and not _is_flat_sleeve_fail(best_v, g_cat)
+                and not (best_wrinkle_info or {}).get("flat_sleeve_cv")
+                and not (best_wrinkle_info or {}).get("pose_twisted")
             )
 
             if cur_structure_good and no_improve_streak == 0:
@@ -420,9 +474,12 @@ def run_6agent_pipeline(
         and best_v.clean_white_studio_pts >= 20
         and not is_strap_duplication_failure(best_v)
         and not _is_flat_sleeve_fail(best_v, g_cat)
+        and not bool((best_wrinkle_info or {}).get("flat_sleeve_cv"))
+        and not bool((best_wrinkle_info or {}).get("pose_twisted"))
         and (
             bool((best_wrinkle_info or {}).get("wrinkle_detected"))
             or bool((best_wrinkle_info or {}).get("band_wrinkled"))
+            or bool((best_wrinkle_info or {}).get("crotch_wrinkled"))
             or has_reported_wrinkles(best_v)
             or not is_hard_pass(best_v)
         )
@@ -479,12 +536,18 @@ def run_6agent_pipeline(
                 "score": sc7,
                 "timings": {"gen": round(t7_gen, 2), "board": round(t7_board, 2), "qa": round(t7_qa, 2)},
                 "color_metrics": {k: color7[k] for k in ("origL", "genL", "dL", "da", "db", "dChroma", "is_neutral_white", "drift_detected")},
-                "wrinkle_metrics": {k: wrinkle7[k] for k in ("wei", "p95", "wb_p95", "tex", "ratio", "wrinkle_detected", "band_wrinkled", "status")},
+                "wrinkle_metrics": {
+                    k: wrinkle7.get(k) for k in (
+                        "wei", "p95", "wb_p95", "crotch_p95", "crotch_p98", "dark_trough_p98",
+                        "pose_iou", "hem_diff_pct", "top_wh_ratio", "tex", "ratio",
+                        "wrinkle_detected", "band_wrinkled", "crotch_wrinkled", "pose_twisted", "flat_sleeve_cv", "status",
+                    )
+                },
                 "verdict": v7.model_dump(),
                 "qa_ticket": format_qa_ticket(v7, len(attempts) + 1, view_type=v_type),
             }
 
-            # เช็กความปลอดภัย: ห้ามยอมรับถ้า Agent #7 ทำโลโก้/ทรง/มุม/แขนพัง หรือยับกว่าเดิม
+            # เช็กความปลอดภัย: ห้ามยอมรับถ้า Agent #7 ทำโลโก้/ทรง/มุม/แขนพัง หรือไม่เรียบขึ้นจริง
             safe_preserve = (
                 bool(v7.view_side_match)
                 and v7.alignment_symmetry_pts >= 21
@@ -494,20 +557,32 @@ def run_6agent_pipeline(
                 and not is_strap_duplication_failure(v7)
                 and not _is_flat_sleeve_fail(v7, g_cat)
             )
-            old_w_score = (best_wrinkle_info or {}).get("p95", 99.0) + (best_wrinkle_info or {}).get("wb_p95", 99.0)
-            new_w_score = wrinkle7.get("p95", 99.0) + wrinkle7.get("wb_p95", 99.0)
-            cv7_clean = not (wrinkle7.get("wrinkle_detected") or wrinkle7.get("band_wrinkled"))
-            wrinkle_not_worse = (new_w_score <= old_w_score + 0.4)
-            cand7_rank = (passed7, bool(v7.view_side_match), not v7.critical_defect, raw_total(v7))
-            best_rank = (is_hard_pass(best_v), bool(best_v.view_side_match), not best_v.critical_defect, raw_total(best_v))
+            old_w_score = (
+                (best_wrinkle_info or {}).get("p95", 99.0)
+                + (best_wrinkle_info or {}).get("wb_p95", 99.0)
+                + (best_wrinkle_info or {}).get("crotch_p98", 0.0)
+            )
+            new_w_score = (
+                wrinkle7.get("p95", 99.0)
+                + wrinkle7.get("wb_p95", 99.0)
+                + wrinkle7.get("crotch_p98", 0.0)
+            )
+            cv7_clean = not (
+                wrinkle7.get("wrinkle_detected")
+                or wrinkle7.get("band_wrinkled")
+                or wrinkle7.get("crotch_wrinkled")
+            )
+            actually_smoother = (new_w_score < old_w_score - 0.5)
 
-            if safe_preserve and (cv7_clean or (wrinkle_not_worse and (cand7_rank >= best_rank or new_w_score < old_w_score - 0.5))):
+            if safe_preserve and not wrinkle7.get("pose_twisted") and not wrinkle7.get("flat_sleeve_cv") and (
+                cv7_clean or actually_smoother
+            ):
                 best_img, best_v, best_score = iron_img, v7, sc7
                 rec7["accepted"] = True
                 print(f"✅ [{job_label} | Agent #7] ยอมรับภาพหลังรีด ({sc7}/10 | CV wrinkle {old_w_score:.2f} -> {new_w_score:.2f})")
             else:
                 rec7["accepted"] = False
-                print(f"↩️ [{job_label} | Agent #7 Rollback] ภาพหลังรีดไม่ดีกว่าเดิม (safe={safe_preserve}, {sc7}/10 | CV {old_w_score:.2f} -> {new_w_score:.2f}) -> คงภาพเดิม ({best_score}/10)")
+                print(f"↩️ [{job_label} | Agent #7 Rollback] ไม่เรียบขึ้นจริง (safe={safe_preserve}, {sc7}/10 | CV {old_w_score:.2f} -> {new_w_score:.2f}) -> คงภาพเดิม ({best_score}/10)")
 
             attempts.append(rec7)
         except Exception as e:

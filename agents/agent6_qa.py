@@ -52,7 +52,8 @@ def run_agent6_qa(
             "(2) Slim curved shaded inner rim matching LEFT color, AND check LEFT independently for ANY waistband/pocket logo."
         )
         pose_rule = (
-            f"Straight 0° eye-level {role_desc}: center seam 50/50, waistband horizontal, both legs straight/equal width and level at hems with drum-tight standing worn {v_type} hip/thigh volume. 3/4 turn, flipped front/back, or splayed flat-lay legs -> score <= 8, critical_defect=true."
+            f"Straight 0° eye-level {role_desc}: center seam strictly vertical 50/50, waistband strictly horizontal (0° tilt), BOTH hips identical left/right symmetry, and BOTH legs straight/equal width and exact same Y-level at hems. "
+            "3/4 turn, hip-popped/weight-shifted contrapposto stance (one hip jutting out, tilted waistband, or one leg hem higher than the other — especially if Telemetry flags POSE_TWISTED_DETECTED), flipped front/back, or splayed flat-lay legs -> MUST FAIL (alignment_symmetry_pts <= 10, critical_defect=true)!"
         )
         wrinkle_zones_hint = (
             "rear waistband (left/center/right), upper glutes, center-back seam, under-glutes, inner thighs, backs of knees, leg hems"
@@ -82,7 +83,7 @@ def run_agent6_qa(
             "upper chest, mid-chest horizontal fold line, stomach, left/right sleeves, sleeve cuffs, front bottom hem"
         )
         kill_switch = (
-            "SLEEVED TOP KILL-SWITCH: Splayed 40-50° flat-lay sleeves, flat squashed cuffs, ruler-straight 2D bottom hem, OR horizontal fold crease across chest/mid-back -> score <= 8, critical_defect=true!"
+            "SLEEVED TOP KILL-SWITCH: Splayed 35-50° flat-lay T-shape sleeves (especially if Telemetry flags FLAT_2D_SLEEVES_DETECTED — sleeves MUST drape steeply downward ~10-20° beside torso!), flat squashed cuffs, ruler-straight 2D bottom hem, OR horizontal fold crease across chest/mid-back -> MUST FAIL (anatomy_3d_depth_pts <= 8, critical_defect=true) even if fabric is smooth!"
         )
     elif is_back:
         zone_a_rule = (
@@ -136,7 +137,7 @@ Compare RIGHT (generated studio photo) directly against LEFT (ORIGINAL RAW garme
 
 INDEPENDENT RAW-LEFT LOGO & MARK AUDIT (NEVER LET A MISSING LOGO PASS!):
 - Independently scan EVERY inch of LEFT (top view + all 3 zoom pairs: waistband, pockets, hips, thighs, hems, chest, back collar) for ANY visible brand logo, subtle tonal print, silicone icon, metallic bar/plaque, or tag!
-- If LEFT has ANY visible logo/mark that is MISSING, ERASED, MOVED, WRONG ORIENTATION (flipped upside-down), or GARBLED in RIGHT -> score `pattern_logo_fidelity_pts <= 8`, `critical_defect=true`, and specify its exact location & appearance from LEFT in `surgical_fix_command`!
+- POSITION & ORIENTATION AUDIT: Compare exact vertical/horizontal placement relative to the nearest seam/collar/hem between LEFT and RIGHT (e.g., if a metallic bar/plaque sits 1-2 cm below the back collar seam in LEFT, it MUST NOT drift lower onto the upper/mid back in RIGHT!). If LEFT has ANY visible logo/mark/plaque that is MISSING, ERASED, SHIFTED/MISPLACED (too high/low/off-center vs LEFT), WRONG ORIENTATION (flipped upside-down or auto-corrected right-side up when LEFT is intentionally inverted), or GARBLED in RIGHT -> score `pattern_logo_fidelity_pts <= 8`, `critical_defect=true`, and specify its exact location & distance from seam/collar in `surgical_fix_command`!
 - For tiny 3-5px micro-engraving inside a 2cm metal bar or tiny repeating neck tape: require crisp metallic finish/shape/alignment without failing solely over sub-pixel readability if primary logos and hardware match cleanly.
 
 COLOR CALIBRATION (VISUAL JUDGMENT FIRST — DO NOT PENALIZE 3D SHADOWS):
@@ -146,9 +147,9 @@ COLOR CALIBRATION (VISUAL JUDGMENT FIRST — DO NOT PENALIZE 3D SHADOWS):
 PINPOINT WRINKLE & TAUTNESS AUDIT (EYES FIRST + TELEMETRY CROSS-CHECK):
 - Visually inspect RIGHT across all relevant zones ({wrinkle_zones_hint}) AND cross-check `Objective Wrinkle & Band Telemetry`!
 - List EVERY visible crease, fold trough, ripple, wave, puckered seam, or pressed-through lump in `wrinkle_locations_seen` using exact Viewer's Left / Center / Viewer's Right coordinates (e.g., "Viewer's Left waistband: 2 diagonal ripples; center crotch: V-shaped crease; Viewer's Right hem: slight horizontal wave"). Write "NONE — 100% smooth" ONLY when visually spotless.
-- If ANY real wrinkle/ripple/fold trough is visually seen in RIGHT (especially if `BAND_WRINKLE_DETECTED` or `BODY_WRINKLE_DETECTED` also triggers) -> MUST FAIL (`anatomy_3d_depth_pts <= 16, critical_defect=true`) AND include the exact pinpoint smoothing instruction in `surgical_fix_command`!
+- If ANY real wrinkle/ripple/fold trough is visually seen in RIGHT (especially if `BAND_WRINKLE_DETECTED`, `CROTCH_GLUTE_WRINKLE_DETECTED`, or `BODY_WRINKLE_DETECTED` triggers — pay EXTRA close attention to the under-glute / crotch vertex / inner-thigh fold zone!) -> MUST FAIL (`anatomy_3d_depth_pts <= 16, critical_defect=true`) AND include the exact pinpoint smoothing instruction in `surgical_fix_command`!
 - On ribbed knit fabric: uniform fine parallel rib texture is GOOD, but folded diagonal/horizontal creases on the waistband or dark crotch/under-glute crease troughs are REAL WRINKLES and MUST FAIL (`<= 16, critical_defect=true`)!
-- If `PLASTIC_CGI_WARNING` triggers AND surface visually looks waxy plastic lacking weave/stitch grain -> FAIL (`<= 11, critical_defect=true`).
+- If `PLASTIC_CGI_WARNING` triggers on a COLORED/DARK garment AND surface visually looks waxy plastic lacking weave/stitch grain -> FAIL (`<= 11, critical_defect=true`). NEVER fail a bright WHITE/OFF-WHITE smooth cotton garment OR smooth satin nylon-spandex activewear solely for `PLASTIC_CGI_WARNING` if its 3D form, seams, and stitching look clean!
 
 Score strictly using 4 checks:
 1. alignment_symmetry_pts (0-25): {pose_rule}

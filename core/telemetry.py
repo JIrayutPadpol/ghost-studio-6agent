@@ -187,47 +187,132 @@ def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, ga
     tex = round(float(np.std(high_band[shading_mask])), 2)
     ratio = round(tex / max(wei, 0.01), 2)
 
-    ys, _ = np.where(fg_mask)
+    ys, xs = np.where(fg_mask)
     wb_p95 = 0.0
+    crotch_p95 = 0.0
+    crotch_p98 = 0.0
+    dark_trough_p98 = 0.0
+    pose_iou = 1.0
+    hem_diff_pct = 0.0
+    wb_tilt_pct = 0.0
+    top_wh_ratio = 0.0
     band_label = "Waistband"
     g_cat = normalize_garment_category(garment_category)
+    mean_L = float(np.median(L[fg_mask])) if fg_mask.sum() > 50 else 50.0
+    is_bright_white = (mean_L > 80.0)
+
     if len(ys) > 100:
         y0, y1 = int(ys.min()), int(ys.max())
+        x0, x1 = int(xs.min()), int(xs.max())
         span = max(1, y1 - y0)
+        span_x = max(1, x1 - x0)
         band_mask = shading_mask.copy()
+
         if g_cat == "bottom":
             band_label = "Waistband"
             band_mask[:int(y0 + span * 0.03), :] = False
             band_mask[int(y0 + span * 0.25):, :] = False
+
+            # (1) โซนเจาะจง เป้า / ใต้ก้น / ต้นขาด้านใน (จับรอยพับเฉพาะจุดที่ค่าเฉลี่ยทั้งตัวมองไม่เห็น)
+            crotch_mask = shading_mask.copy()
+            crotch_mask[:int(y0 + span * 0.48), :] = False
+            crotch_mask[int(y0 + span * 0.85):, :] = False
+            crotch_mask[:, :int(x0 + span_x * 0.18)] = False
+            crotch_mask[:, int(x0 + span_x * 0.82):] = False
+            if crotch_mask.sum() >= 50:
+                crotch_vals = mid_band[crotch_mask]
+                crotch_p95 = round(float(np.percentile(np.abs(crotch_vals), 95)), 2)
+                crotch_p98 = round(float(np.percentile(np.abs(crotch_vals), 98)), 2)
+                dark_trough_p98 = round(float(np.percentile(np.maximum(0.0, -crotch_vals), 98)), 2)
+
+            # (2) ตรวจท่ายืนบิด / สะโพกเบี้ยว / ชายขาไม่เท่ากัน (กางเกงตรงปกติ IoU >= 0.98)
+            crop_fg = fg_mask[y0:y1 + 1, x0:x1 + 1]
+            flipped = crop_fg[:, ::-1]
+            pose_iou = round(float((crop_fg & flipped).sum()) / max(1.0, float((crop_fg | flipped).sum())), 3)
+            mid_x = crop_fg.shape[1] // 2
+            left_ys = np.where(crop_fg[:, :mid_x])[0]
+            right_ys = np.where(crop_fg[:, mid_x:])[0]
+            if len(left_ys) and len(right_ys):
+                hem_diff_pct = round(abs(int(left_ys.max()) - int(right_ys.max())) / span * 100.0, 2)
+            wb_l = np.where(crop_fg[:int(span * 0.30), int(span_x * 0.18):int(span_x * 0.35)])[0]
+            wb_r = np.where(crop_fg[:int(span * 0.30), int(span_x * 0.65):int(span_x * 0.82)])[0]
+            if len(wb_l) and len(wb_r):
+                wb_tilt_pct = round(abs(float(np.percentile(wb_l, 5)) - float(np.percentile(wb_r, 5))) / span * 100.0, 2)
+
         elif g_cat == "sleeveless_top":
             band_label = "Underband"
             band_mask[:int(y0 + span * 0.72), :] = False
         else:
             band_label = "LowerTorso"
             band_mask[:int(y0 + span * 0.55), :] = False
+            # (3) ตรวจเสื้อแขนสั้นกางแขนแบน 2D (3D แขนตก W/H ~1.10-1.25 | 2D แขนกาง W/H >= 1.34)
+            top_wh_ratio = round(span_x / span, 2)
+
         if band_mask.sum() >= 60:
             wb_p95 = round(float(np.percentile(np.abs(mid_band[band_mask]), 95)), 2)
 
     flags = []
-    is_coarse_denim = (tex >= 4.2 and ratio >= 1.8)
+    is_coarse_denim = (tex >= 4.2 and ratio >= 1.65)
     band_wrinkled = (wb_p95 > 4.8)
+    crotch_wrinkled = (g_cat == "bottom") and (not is_coarse_denim) and (
+        crotch_p95 > 4.0 or crotch_p98 > 5.5 or dark_trough_p98 > 5.2
+    )
     body_wrinkled = (not is_coarse_denim) and (p95 > 4.2 or wei > 2.3)
-    wrinkle_detected = band_wrinkled or body_wrinkled
+    wrinkle_detected = band_wrinkled or body_wrinkled or crotch_wrinkled
+    pose_twisted = (g_cat == "bottom") and (pose_iou < 0.95 or hem_diff_pct > 1.2 or wb_tilt_pct > 1.0)
+    flat_sleeve_cv = (g_cat == "sleeved_top") and (top_wh_ratio >= 1.34)
 
+    if pose_twisted:
+        flags.append(
+            f"POSE_TWISTED_DETECTED (SymIoU={pose_iou:.3f}, HemDiff={hem_diff_pct:.1f}%, WaistTilt={wb_tilt_pct:.1f}% "
+            "-> MUST stand straight 0° symmetrical, NOT hip-popped/twisted!)"
+        )
+    if flat_sleeve_cv:
+        flags.append(
+            f"FLAT_2D_SLEEVES_DETECTED (W/H={top_wh_ratio:.2f} >= 1.34 "
+            "-> sleeves splayed like 2D flat-lay, MUST drape steeply downward 10-20°!)"
+        )
     if band_wrinkled:
-        flags.append(f"BAND_WRINKLE_DETECTED ({band_label}P95={wb_p95:.2f}L* > 4.8 -> stretch {band_label.lower()} 100% drum-tight & smooth)")
+        flags.append(
+            f"BAND_WRINKLE_DETECTED ({band_label}P95={wb_p95:.2f}L* > 4.8 -> stretch {band_label.lower()} 100% drum-tight & smooth)"
+        )
+    if crotch_wrinkled:
+        flags.append(
+            f"CROTCH_GLUTE_WRINKLE_DETECTED (CrotchP95={crotch_p95:.2f}L*, P98={crotch_p98:.2f}L*, DarkFoldP98={dark_trough_p98:.2f}L* "
+            "-> airbrush out localized under-glute/crotch fold shadows)"
+        )
     if body_wrinkled:
-        flags.append(f"BODY_WRINKLE_DETECTED (WEI={wei:.2f}L*, BodyP95={p95:.2f}L* -> iron out remaining fold shadows/creases)")
-    if tex < 1.05:
-        flags.append(f"PLASTIC_CGI_WARNING (Texture={tex:.2f}L* < 1.05 -> restore 150MP weave grain & stitches)")
+        flags.append(
+            f"BODY_WRINKLE_DETECTED (WEI={wei:.2f}L*, BodyP95={p95:.2f}L* -> iron out remaining fold shadows/creases)"
+        )
+
+    # ผ้าสีขาวสว่าง (L* > 80) หรือผ้า Nylon-Spandex ผิวเรียบ (bottom) ค่า tex จะต่ำกว่าผ้าคอตตอนเป็นปกติ — กันเตือน PLASTIC มั่ว
+    if is_bright_white:
+        tex_min = 0.35
+    elif g_cat == "bottom":
+        tex_min = 0.65
+    else:
+        tex_min = 0.90
+    if tex < tex_min:
+        flags.append(f"PLASTIC_CGI_WARNING (Texture={tex:.2f}L* < {tex_min:.2f} -> restore 150MP weave grain & stitches)")
 
     status = "; ".join(flags) if flags else "SMOOTH_AND_REALISTIC"
+    extra_str = (
+        f", CrotchP95/98={crotch_p95:.2f}/{crotch_p98:.2f}L*, DarkFoldP98={dark_trough_p98:.2f}L*, SymIoU={pose_iou:.3f}, HemDiff={hem_diff_pct:.1f}%"
+        if g_cat == "bottom" else (f", TopW/H={top_wh_ratio:.2f}" if g_cat == "sleeved_top" else "")
+    )
     summary = (
-        f"WrinkleTelemetry -> WEI={wei:.2f}L*, BodyP95={p95:.2f}L*, {band_label}P95={wb_p95:.2f}L*, "
+        f"WrinkleTelemetry -> WEI={wei:.2f}L*, BodyP95={p95:.2f}L*, {band_label}P95={wb_p95:.2f}L*{extra_str}, "
         f"Texture={tex:.2f}L*, Tex/WEI={ratio:.2f} | Status: {status}"
     )
     return {
-        "wei": wei, "p95": p95, "wb_p95": wb_p95, "tex": tex, "ratio": ratio,
+        "wei": wei, "p95": p95, "wb_p95": wb_p95,
+        "crotch_p95": crotch_p95, "crotch_p98": crotch_p98, "dark_trough_p98": dark_trough_p98,
+        "pose_iou": pose_iou, "hem_diff_pct": hem_diff_pct, "wb_tilt_pct": wb_tilt_pct,
+        "top_wh_ratio": top_wh_ratio,
+        "tex": tex, "ratio": ratio,
         "wrinkle_detected": wrinkle_detected, "band_wrinkled": band_wrinkled,
+        "crotch_wrinkled": crotch_wrinkled, "pose_twisted": pose_twisted,
+        "flat_sleeve_cv": flat_sleeve_cv,
         "status": status, "summary": summary,
     }

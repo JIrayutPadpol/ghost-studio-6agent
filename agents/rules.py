@@ -73,18 +73,18 @@ def build_category_rules(garment_category: str, view_type: str = "front") -> str
     if g_cat == "bottom":
         if v_type == "back":
             specific = (
-                "BACK BOTTOMS 3D MOLDED MANNEQUIN FIT (ZERO WAISTBAND, UNDER-GLUTE, OR INNER-THIGH WRINKLES):\n"
-                "- STRETCH 100% DRUM-TIGHT OVER A SMOOTH MOLDED INVISIBLE MANNEQUIN FORM: pull the rear waistband, hips, glutes, center-back seam, under-glutes, and rear thighs completely smooth and taut.\n"
-                "- ZERO WAISTBAND RIPPLES: Discard 100% of original table creases and horizontal/diagonal fold shadows on the rear waistband; render a completely flat, smooth curved waistband with a slim shaded inner rim.\n"
-                "- AIRBRUSHED SMOOTH UNDER-GLUTE & INNER-THIGH CONTOUR (CRITICAL): Eliminate 100% of horizontal pull lines, bunched fabric, and dark crease troughs under the glutes and along the inner thighs — sculpt the under-glute curve using ONLY soft, broad, continuous 3D studio shading gradients with uninterrupted vertical rib/weave texture (NO sharp fold lines or pinched wrinkles!).\n"
+                "BACK BOTTOMS 3D RIGID-MANNEQUIN FIT (EXACT PROPORTIONS + ZERO SEAT/UNDER-GLUTE CREASES):\n"
+                "- PROPORTION & SYMMETRY LOCK (CRITICAL): Preserve the EXACT original waist-to-hip width ratio and leg/inseam length from IMAGE 1. Stand strictly straight at 0° with identical left/right hip width, strictly horizontal waistband (0° tilt), and both leg hems at the exact same Y-level (NEVER hip-popped/twisted!).\n"
+                "- RIGID FIBERGLASS MANNEQUIN FINISH (LULULEMON/ALO CATALOG STANDARD): Stretch 100% drum-tight over a rigid, seamless, smooth fiberglass ghost-mannequin shell so the rear waistband, hips, rear seat, center-back seam, and upper thighs form ONE uninterrupted, velvety-smooth molded surface.\n"
+                "- ZERO UNDER-GLUTE OR INNER-THIGH FOLD SHADOWS: NEVER sculpt pinched under-glute creases, horizontal smile folds beneath the seat, or diagonal inner-thigh pull lines — render ONLY soft, broad, continuous cylindrical studio gradients with fine knit/rib texture.\n"
                 "- Keep both legs straight, symmetrical, and level at hems; preserve every pocket, yoke seam, trim, stitch color, and EVERY visible rear logo/mark."
             )
         else:
             specific = (
-                "FRONT BOTTOMS 3D MOLDED MANNEQUIN FIT (ZERO WAISTBAND, CROTCH, OR INNER-THIGH WRINKLES):\n"
-                "- STRETCH 100% DRUM-TIGHT OVER A SMOOTH MOLDED INVISIBLE MANNEQUIN FORM: pull the front waistband, abdomen, hips, front rise, crotch, and thighs completely smooth and taut.\n"
-                "- ZERO WAISTBAND RIPPLES: Discard 100% of original table creases and horizontal/diagonal fold shadows on the front waistband; render a completely flat, smooth curved waistband with a slim shaded inner rim.\n"
-                "- AIRBRUSHED SMOOTH CROTCH & INNER-THIGH CONTOUR (CRITICAL): Eliminate 100% of V-shaped crotch creases, horizontal pull lines, and bunched fold shadows around the front crotch gusset and inner thighs — render a completely smooth, taut molded surface using ONLY soft broad 3D cylindrical shading gradients with uninterrupted fabric texture (NO sharp fold lines or tension wrinkles!).\n"
+                "FRONT BOTTOMS 3D RIGID-MANNEQUIN FIT (EXACT PROPORTIONS + ZERO CROTCH/WAISTBAND CREASES):\n"
+                "- PROPORTION & SYMMETRY LOCK (CRITICAL): Preserve the EXACT original waist-to-hip width ratio and leg/inseam length from IMAGE 1. Stand strictly straight at 0° with identical left/right hip width, strictly horizontal waistband (0° tilt), and both leg hems at the exact same Y-level (NEVER hip-popped/twisted!).\n"
+                "- RIGID FIBERGLASS MANNEQUIN FINISH (LULULEMON/ALO CATALOG STANDARD): Stretch 100% drum-tight over a rigid, seamless, smooth fiberglass ghost-mannequin shell so the front waistband, lower abdomen, hips, center rise, and upper thighs form ONE uninterrupted, velvety-smooth molded surface.\n"
+                "- ZERO CROTCH OR INNER-THIGH FOLD SHADOWS: NEVER sculpt pinched V-shaped crotch folds, horizontal pull lines, or waistband ripples — render ONLY soft, broad, continuous cylindrical studio gradients with fine knit/rib texture.\n"
                 "- Keep both legs straight, symmetrical, and level at hems; preserve every pocket, trim, stitch color, and EVERY visible front logo/mark."
             )
     elif g_cat == "sleeved_top":

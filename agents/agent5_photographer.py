@@ -38,7 +38,14 @@ def build_photographer_system_anchor(view_type: str, garment_category: str) -> s
 
 def create_photographer_chat(src_img: Image.Image, view_type: str, garment_category: str, image_size: str = IMAGE_SIZE):
     sys_anchor = build_photographer_system_anchor(view_type, garment_category)
-    kw = {"aspect_ratio": closest_aspect(src_img.width, src_img.height)}
+    g_cat = normalize_garment_category(garment_category)
+    if g_cat == "bottom":
+        aspect = "3:4"
+    elif g_cat == "sleeved_top":
+        aspect = "4:5"
+    else:
+        aspect = closest_aspect(src_img.width, src_img.height)
+    kw = {"aspect_ratio": aspect}
     if image_size:
         kw["image_size"] = image_size
     try:
@@ -78,24 +85,34 @@ def build_fresh_shot_prompt(
     if g_cat == "bottom":
         if is_back:
             lines.append(
-                "TASK: Stretch the REAR/BACK of the bottoms from IMAGE 1 100% DRUM-TIGHT onto an invisible standing rear lower body with broad smooth cylindrical shading only. "
-                "Pull the rear waistband completely flat and smooth (ZERO waistband ripples/creases!) and eliminate 100% of glute, under-glute, and inner-thigh fold shadows."
+                "TASK: Render the REAR/BACK of the bottoms from IMAGE 1 molded taut over a rigid, seamless, ultra-smooth fiberglass ghost-mannequin form at a strictly symmetrical 0° straight back view "
+                "(identical left/right hip silhouette, horizontal 0° waistband, level leg hems — NEVER contrapposto or hip-popped), "
+                "with luxury catalog frequency-separation studio retouching (Lululemon / Alo Yoga standard). "
+                "Keep EXACT original waist-to-hip-to-inseam proportions from IMAGE 1. "
+                "The rear waistband, hips, rear seat, center-back seam, and upper thighs must appear freshly pressed and airbrushed into ONE uninterrupted, velvety-smooth cylindrical gradient — "
+                "ZERO under-glute fold lines or diagonal inner-thigh creases, while preserving fine fabric knit/rib grain and stitching."
             )
         else:
             lines.append(
-                "TASK: Stretch the FRONT of the bottoms from IMAGE 1 100% DRUM-TIGHT onto an invisible standing front lower body with broad smooth cylindrical shading only. "
-                "Pull the front waistband completely flat and smooth (ZERO waistband ripples/creases!) and eliminate 100% of crotch, front-hip, and inner-thigh fold shadows."
+                "TASK: Render the FRONT of the bottoms from IMAGE 1 molded taut over a rigid, seamless, ultra-smooth fiberglass ghost-mannequin form at a strictly symmetrical 0° straight front view "
+                "(identical left/right hip silhouette, horizontal 0° waistband, level leg hems — NEVER contrapposto or hip-popped), "
+                "with luxury catalog frequency-separation studio retouching (Lululemon / Alo Yoga standard). "
+                "Keep EXACT original waist-to-hip-to-inseam proportions from IMAGE 1. "
+                "The front waistband, abdomen, hips, center rise, and upper thighs must appear freshly pressed and airbrushed into ONE uninterrupted, velvety-smooth cylindrical gradient — "
+                "ZERO pinched V-shaped crotch creases, while preserving fine fabric knit/rib grain and stitching."
             )
     elif g_cat == "sleeved_top":
         if is_back:
             lines.append(
-                "TASK: Transform this REAR/BACK sleeved garment from IMAGE 1 into a true 3D ghost-mannequin studio BACK photograph (NEVER a 2D splayed-arm flat-lay and NEVER a front view!). "
-                "Re-drape BOTH sleeves naturally DOWNWARD (~15-25° beside torso) with rounded 3D rear shoulder caps, hollow shaded cuff openings, steamed smooth upper/mid back, higher rear collar with slim inner rim, and curved 3D hem."
+                "TASK: RE-POSE AND RE-DRAPE this REAR/BACK sleeved garment from IMAGE 1 onto an invisible standing 3D torso — DO NOT trace the raw wide flat-lay outline! "
+                "Drop BOTH sleeves sharply downward close beside the torso (nearly vertical, ~10-20° from the side seams, forming a compact narrow 3D silhouette — NOT a wide T-shape!). "
+                "Show rounded 3D rear shoulder caps, hollow shaded cylindrical cuff openings angled downward, a steamed-smooth upper/mid back, higher rear collar with slim inner rim, and subtly curved 3D hem."
             )
         else:
             lines.append(
-                "TASK: Transform this FRONT sleeved garment from IMAGE 1 into a true 3D ghost-mannequin studio FRONT photograph (NEVER a 2D splayed-arm flat-lay!). "
-                "Re-drape BOTH sleeves naturally DOWNWARD (~15-25° beside torso) with rounded 3D shoulder caps, hollow shaded cuff openings, steamed smooth front torso, hollow 3D front collar showing inner neck tape/label verbatim, and curved 3D hem."
+                "TASK: RE-POSE AND RE-DRAPE this FRONT sleeved garment from IMAGE 1 onto an invisible standing 3D torso — DO NOT trace the raw wide flat-lay outline! "
+                "Drop BOTH sleeves sharply downward close beside the torso (nearly vertical, ~10-20° from the side seams, forming a compact narrow 3D silhouette — NOT a wide T-shape!). "
+                "Show rounded 3D shoulder caps, hollow shaded cylindrical cuff openings angled downward, a steamed-smooth front torso, hollow 3D front collar showing inner neck tape/label verbatim, and subtly curved 3D hem."
             )
     else:
         if is_back:
@@ -111,10 +128,14 @@ def build_fresh_shot_prompt(
             )
             lines.append(f"FRONT STRAP LOCK (1 front anchor = ONE single continuous 3D arch; NEVER duplicate into 2 straps): {pattern.strap_or_sleeve_spec}")
 
-    lines.append(f"WRINKLES TO ELIMINATE 100%: {pattern.wrinkle_hotspots}")
+    if g_cat != "bottom":
+        lines.append(f"SURFACE PRESSING TARGET (steam completely smooth): {pattern.wrinkle_hotspots}")
 
     if logo.has_any_logo:
-        lines.append(f"MANDATORY 1:1 LOGO LOCK (copy verbatim from IMAGE 2 with exact orientation): {logo.logo_entries}")
+        lines.append(
+            f"MANDATORY 1:1 LOGO LOCK (copy verbatim as an exact visual bitmap from IMAGE 1/2 at its EXACT original distance from collar/seam/hem — "
+            f"NEVER shift a collar plaque lower and NEVER auto-correct intentionally 180° inverted text): {logo.logo_entries}"
+        )
         if logo.subtle_marks_warning.strip().lower() not in ("", "none", "n/a"):
             lines.append(f"SUBTLE MARK ALERT (DO NOT ERASE): {logo.subtle_marks_warning}")
     else:
@@ -157,7 +178,8 @@ def build_refine_prompt(
         )
 
     logo_note = (
-        f" Restore/preserve EVERY brand logo & exact orientation 1:1 from IMAGE 2 ({logo.logo_entries})."
+        f" Restore/preserve EVERY brand logo verbatim as an exact bitmap from IMAGE 2 at its exact original distance from seams/collar — "
+        f"NEVER shift placement or flip intentionally 180° inverted text right-side up ({logo.logo_entries})."
         if logo.has_any_logo else
         " Restore/preserve ANY brand logo or subtle mark visible in IMAGE 2."
     )

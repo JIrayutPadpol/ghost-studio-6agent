@@ -29,15 +29,19 @@ def run_agent4_assembler(
     if g_cat == "bottom":
         if is_back:
             pose_directive = (
-                "STRICT REAR / BACK VIEW ONLY (Input_Back — NEVER flip to front): Stretch drum-tight onto an invisible standing athletic REAR lower body at 0° straight back view: "
-                "pull the rear waistband 100% smooth and flat (zero waistband ripples!) curving naturally around the waist with a slim shaded inner rim; "
-                "pull hips, glutes, under-glutes, inner thighs, and rear legs completely taut with broad smooth cylindrical shading only, straight level legs."
+                "STRICT REAR / BACK VIEW ONLY (Input_Back — NEVER flip to front): "
+                "Molded tightly over a rigid, seamless, smooth fiberglass ghost-mannequin lower-body form at a strictly symmetrical 0° straight back view (identical left/right hip silhouette, horizontal 0° waistband, level leg hems — NEVER contrapposto or hip-popped), "
+                "finished with high-end commercial frequency-separation studio retouching (Lululemon/Alo Yoga catalog finish). "
+                "The entire rear waistband, hips, rear seat, center-back seam, inner thighs, and legs form ONE continuously smooth, velvety, evenly lit molded surface "
+                "with soft broad cylindrical studio gradients only and a slim shaded inner waistband rim."
             )
         else:
             pose_directive = (
-                "STRICT FRONT VIEW ONLY (Input_Front — NEVER flip to back): Stretch drum-tight onto an invisible standing athletic FRONT lower body at 0° straight front view: "
-                "pull the front waistband 100% smooth and flat (zero waistband ripples!) curving naturally around the waist with a slim shaded inner rim; "
-                "pull abdomen, hips, front rise/crotch, inner thighs, and front legs completely taut with broad smooth cylindrical shading only, straight level legs."
+                "STRICT FRONT VIEW ONLY (Input_Front — NEVER flip to back): "
+                "Molded tightly over a rigid, seamless, smooth fiberglass ghost-mannequin lower-body form at a strictly symmetrical 0° straight front view (identical left/right hip silhouette, horizontal 0° waistband, level leg hems — NEVER contrapposto or hip-popped), "
+                "finished with high-end commercial frequency-separation studio retouching (Lululemon/Alo Yoga catalog finish). "
+                "The entire front waistband, lower abdomen, hips, center rise, inner thighs, and legs form ONE continuously smooth, velvety, evenly lit molded surface "
+                "with soft broad cylindrical studio gradients only and a slim shaded inner waistband rim."
             )
     elif g_cat == "sleeved_top":
         if is_back:
@@ -98,7 +102,7 @@ MANDATORY 3D POSE & VIEW-LOCK DIRECTIVE:
 Return concise JSON:
 1. garment_spec: Single-paragraph unified blueprint (max 95 words) starting with "{v_type.upper()} {g_cat.upper()}:" summarizing cut & exact strap count (strictly per Dept 1), Viewer's Left vs Right details, fabric, colors, trims/stitching, lining, and logos.
 2. studio_brief: ONE tight, positive shooting brief (115-145 words) starting explicitly with "STRICT {v_type.upper()} VIEW:" and combining:
-   (a) Exact 0° {v_type.upper()} 3D pose, exact strap/sleeve geometry (strictly per Dept 1), and seam-aligned drum-tight tension eliminating every listed wrinkle hotspot;
+   (a) Exact symmetrical 0° {v_type.upper()} 3D pose, exact strap/sleeve geometry (strictly per Dept 1), and an impeccably pressed, airbrushed, seamless catalog-retouched surface (do NOT list raw wrinkle defects for bottoms — describe ONLY the smooth, velvety molded final surface);
    (b) Exact fabric weave/ribbed grain, colors, stitch colors, trims, and inner lining (respecting white/off-white studio exposure if applicable);
    (c) Exact 1:1 reproduction of EVERY logo/mark/orientation/micro-subtext from Dept 3 (or preserving any subtle visible mark without erasing);
    (d) Empty hollow garment floating alone on pure #FFFFFF white (remove only dangling paper hangtags)."""
