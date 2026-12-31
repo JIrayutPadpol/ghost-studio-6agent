@@ -1,0 +1,29 @@
+﻿# --- 1. คีย์ลับและไฟล์ตั้งค่า (ห้ามขึ้น GitHub เด็ดขาด) ---
+.env
+.env.*
+!.env.example
+*.json
+!package.json
+
+# --- 2. รูปภาพลูกค้า คิวงาน และไฟล์บีบอัด ---
+jobs/
+*.zip
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# --- 3. ไฟล์ระบบ Python และ Virtual Environment ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# --- 4. ไฟล์ขยะจากระบบปฏิบัติการและ Editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

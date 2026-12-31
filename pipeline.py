@@ -1,0 +1,341 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from PIL import Image
+
+from config import (
+    EDIT_MODEL,
+    IMAGE_SIZE,
+    MICROTEXT_IMAGE_SIZE,
+    USE_DYNAMIC_4K_FOR_MICROTEXT,
+    USE_BIREFNET_PRE,
+    MAX_TRIES_2K,
+    MAX_TRIES_4K,
+    SHUTTING_DOWN,
+)
+from schemas import (
+    normalize_garment_category,
+    normalize_view_type,
+    raw_total,
+    calc_score,
+    is_hard_pass,
+    is_strap_duplication_failure,
+    format_qa_ticket,
+)
+from core.genai_client import Meter, pack_contents_fast
+from core.image_ops import (
+    orient_and_deskew,
+    clean_bg_birefnet,
+    make_detail_strip,
+    make_inspection_board,
+)
+from core.telemetry import measure_garment_color_drift, measure_wrinkle_telemetry
+from core.storage import write_meta, save_debug_async
+
+from agents.orient import run_orient
+from agents.agent1_pattern import run_agent1_pattern
+from agents.agent2_textile import run_agent2_textile
+from agents.agent3_logo import run_agent3_logo
+from agents.agent4_assembler import run_agent4_assembler
+from agents.agent5_photographer import (
+    create_photographer_chat,
+    build_fresh_shot_prompt,
+    build_refine_prompt,
+    shoot_agent5_turn,
+)
+from agents.agent6_qa import run_agent6_qa
+
+
+def run_6agent_pipeline(
+    raw_img: Image.Image,
+    view_type: str,
+    meter: Meter,
+    jdir: Path = None,
+    job_id: str = None,
+    meta: dict = None,
+):
+    def set_step(step_name: str):
+        if meta is not None and job_id is not None:
+            meta["step"] = step_name
+            write_meta(job_id, meta)
+
+    v_type = normalize_view_type(view_type)
+    is_back = (v_type == "back")
+    folder_name = f"Input_{v_type.capitalize()}"
+    agent_tag = "TEAM_BACK_6AGENT" if is_back else "TEAM_FRONT_6AGENT"
+    job_label = f"{job_id} | {meta.get('filename', '')}" if meta else (job_id or "sync")
+
+    print(f"📁 [{agent_tag} | {job_label}] เริ่มสายงาน Fashion Tech-Pack 6-Agent ({EDIT_MODEL} | Direct-From-Raw) จาก {folder_name}")
+
+    # ================================================================
+    # STEP 0: ตรวจองศาหมุน + แยกหมวด 3 ประเภท + เช็กเทียบหน้า/หลังกับชื่อโฟลเดอร์
+    # ================================================================
+    t0 = time.time()
+    set_step(f"{agent_tag}_step0_orienting")
+    orient = run_orient(raw_img, meter)
+    g_cat = normalize_garment_category(getattr(orient, "garment_category", "sleeveless_top"))
+    detected_view = (getattr(orient, "detected_view", "uncertain") or "uncertain").lower().strip()
+    view_conf = (getattr(orient, "view_confidence", "low") or "low").lower().strip()
+    view_clue = (getattr(orient, "view_clue", "") or "").strip()
+
+    upright_img = orient_and_deskew(raw_img, orient.coarse_rotation_clockwise, orient.fine_tilt_degrees)
+    t_orient = time.time() - t0
+
+    if orient.coarse_rotation_clockwise % 360 != 0 or abs(orient.fine_tilt_degrees) >= 0.5:
+        print(f"🔄 [{job_label}] หมุนภาพตั้งตรงอัตโนมัติ: หมุน {orient.coarse_rotation_clockwise}° | ดัดเอียง {orient.fine_tilt_degrees}°")
+
+    # ยึดโฟลเดอร์เป็นหลักเสมอ แต่แจ้งเตือนชัดเจนใน Log หาก AI เห็นว่าอาจวางรูปผิดโฟลเดอร์
+    view_mismatch_warning = (detected_view in ("front", "back") and detected_view != v_type and view_conf in ("high", "medium"))
+    if view_mismatch_warning:
+        print(
+            f"⚠️ [{job_label} | VIEW MISMATCH WARNING] ไฟล์อยู่ใน {folder_name} แต่ Step 0 เห็นว่าเป็นด้าน {detected_view.upper()} "
+            f"(conf={view_conf}: {view_clue}) -> ยังยึดตาม {folder_name} เป็นหลัก (ถ้าวางผิดโฟลเดอร์ให้ย้ายรูปแล้วรันใหม่)"
+        )
+
+    if jdir:
+        save_debug_async(upright_img, jdir / "input_oriented")
+
+    src_img = clean_bg_birefnet(upright_img) if USE_BIREFNET_PRE else upright_img
+    if USE_BIREFNET_PRE and jdir:
+        save_debug_async(src_img, jdir / "input_clean_bg")
+
+    detail_strip = make_detail_strip(src_img, target_panel_w=640)
+    if jdir:
+        save_debug_async(detail_strip, jdir / "input_detail_strip")
+
+    # Pre-encode ภาพครั้งเดียว ใช้ร่วมกันทุกแผนก
+    plan_img = src_img.copy()
+    plan_img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+    plan_part, detail_part_plan = pack_contents_fast([plan_img, detail_strip], jpeg_quality=95)
+    raw_src_part, detail_part_raw = pack_contents_fast([src_img, detail_strip], jpeg_quality=98)
+
+    # ================================================================
+    # STAGE 1 (PARALLEL): แผนก 1 (Pattern) + แผนก 2 (Color/Textile) + แผนก 3 (Brand/Logo)
+    # คุมโควต้าผ่าน TEXT_API_SEMAPHORE ไม่ให้ยิงชน 429
+    # ================================================================
+    t_dept = time.time()
+    set_step(f"{agent_tag}_agents123_analyzing")
+    with ThreadPoolExecutor(max_workers=3) as dept_pool:
+        f_pattern = dept_pool.submit(run_agent1_pattern, plan_part, detail_part_plan, v_type, g_cat, meter)
+        f_textile = dept_pool.submit(run_agent2_textile, plan_part, detail_part_plan, v_type, g_cat, meter)
+        f_logo = dept_pool.submit(run_agent3_logo, plan_part, detail_part_plan, v_type, g_cat, meter)
+        pattern = f_pattern.result()
+        textile = f_textile.result()
+        logo = f_logo.result()
+    t_dept_sec = time.time() - t_dept
+
+    # ================================================================
+    # STAGE 2: แผนก 4 (Garment Tech-Pack Assembler — Text-Only ไม่เจนภาพซ้ำ!)
+    # ================================================================
+    t_asm = time.time()
+    set_step(f"{agent_tag}_agent4_assembling")
+    tech_pack = run_agent4_assembler(pattern, textile, logo, v_type, g_cat, meter)
+    t_asm_sec = time.time() - t_asm
+
+    use_4k = bool(USE_DYNAMIC_4K_FOR_MICROTEXT and logo.has_micro_text)
+    target_img_size = MICROTEXT_IMAGE_SIZE if use_4k else IMAGE_SIZE
+    max_attempts = MAX_TRIES_4K if use_4k else MAX_TRIES_2K
+
+    print(
+        f"🧵 [{job_label} | Tech-Pack Ready | {v_type.upper()} {g_cat.upper()} | {target_img_size} (max={max_attempts})] "
+        f"orient={t_orient:.1f}s (ai_view={detected_view}/{view_conf}) | depts1-3={t_dept_sec:.1f}s | asm4={t_asm_sec:.1f}s\n"
+        f"   ├─ แผนก 1 (Pattern) : {pattern.garment_type} | Asym={pattern.is_asymmetrical_cut} | Straps/Sleeves: {pattern.strap_or_sleeve_spec[:75]}\n"
+        f"   ├─ แผนก 2 (Textile) : {textile.fabric_type} (White={textile.is_white_or_offwhite}) | {textile.base_color_spec[:75]}\n"
+        f"   └─ แผนก 3 (Logo)    : HasLogo={logo.has_any_logo} | MicroText4K={logo.has_micro_text} | {logo.logo_entries[:80]}"
+    )
+
+    if meta is not None:
+        meta.update({
+            "garment_spec": tech_pack.garment_spec,
+            "pattern_spec": pattern.model_dump(),
+            "textile_spec": textile.model_dump(),
+            "logo_inventory": logo.model_dump(),
+            "is_asymmetrical_cut": pattern.is_asymmetrical_cut,
+            "has_micro_text": logo.has_micro_text,
+            "target_image_size": target_img_size,
+            "garment_category": g_cat,
+            "detected_view": detected_view,
+            "view_confidence": view_conf,
+            "view_mismatch_warning": view_mismatch_warning,
+            "rotated_deg": orient.coarse_rotation_clockwise,
+            "fine_tilt_deg": orient.fine_tilt_degrees,
+            "folder_source": folder_name,
+            "ai_team": agent_tag,
+            "ai_pipeline": agent_tag,
+        })
+
+    # ================================================================
+    # STAGE 3: ลูปถ่ายภาพ (Agent #5) <-> ตรวจงาน (Agent #6)
+    # ยิงตรงจากภาพ Raw + แถบซูม Raw 640px เสมอ + ล็อกฝั่ง FRONT/BACK + ชี้พิกัดรอยยับเฉพาะจุด
+    # ================================================================
+    attempts = []
+    best_img, best_v, best_score = None, None, -1.0
+    latest_v = None
+    next_strategy = "RESET_FRESH"
+    no_improve_streak = 0
+
+    chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
+    chat_has_context = False
+
+    for n in range(1, max_attempts + 1):
+        if SHUTTING_DOWN.is_set():
+            raise RuntimeError("server_shutting_down")
+
+        set_step(f"{agent_tag}_agent5_shooting_attempt_{n}")
+
+        if n == 1 or next_strategy == "RESET_FRESH" or not chat_has_context:
+            if n > 1:
+                print(f"🔄 [{job_label} | Strategy: RESET_FRESH] ล้างห้องแชตถ่ายใหม่จากภาพ Raw ({v_type.upper()} | {target_img_size})")
+                chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
+                chat_has_context = False
+            qa_fb = format_qa_ticket(latest_v, n - 1, view_type=v_type) if latest_v is not None else ""
+            turn_prompt = build_fresh_shot_prompt(
+                pattern, textile, logo, tech_pack, g_cat, view_type=v_type, qa_feedback=qa_fb
+            )
+            turn_contents = [raw_src_part, detail_part_raw, turn_prompt]
+
+        elif next_strategy == "REFINE_FROM_BEST" and best_img is not None:
+            print(f"🩹 [{job_label} | Strategy: REFINE_FROM_BEST] ดึงภาพรอบที่ดีที่สุด ({best_score}/10) มารีทัชเฉพาะจุด")
+            chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
+            chat_has_context = False
+            best_part = pack_contents_fast([best_img], jpeg_quality=98)[0]
+            turn_prompt = build_refine_prompt(
+                pattern, logo, format_qa_ticket(best_v, n - 1, view_type=v_type),
+                g_cat, best_v, view_type=v_type, from_best=True
+            )
+            turn_contents = [best_part, detail_part_raw, turn_prompt]
+
+        else:
+            print(f"🎯 [{job_label} | Strategy: REFINE_IN_CHAT] ล็อกทรง 3D ({v_type.upper()}) รอบก่อนหน้าแล้วรีทัชเฉพาะจุด")
+            turn_prompt = build_refine_prompt(
+                pattern, logo, format_qa_ticket(latest_v, n - 1, view_type=v_type),
+                g_cat, latest_v, view_type=v_type, from_best=False
+            )
+            turn_contents = [turn_prompt]
+
+        rec = {
+            "n": n,
+            "strategy": "INITIAL" if n == 1 else next_strategy,
+            "image_size": target_img_size,
+            "prompt": turn_prompt,
+            "work_order_received": latest_v.surgical_fix_command if latest_v else "",
+        }
+        attempts.append(rec)
+
+        # Agent #5 ถ่ายภาพสตูดิโอ 3D
+        t_gen_start = time.time()
+        try:
+            cand = shoot_agent5_turn(chat, turn_contents, meter, v_type, image_size=target_img_size)
+            chat_has_context = True
+        except Exception as e:
+            if SHUTTING_DOWN.is_set() or "server_shutting_down" in str(e):
+                raise
+            print(f"⚠️ [{job_label} | Attempt #{n}] Agent #5 ถ่ายภาพไม่สำเร็จ: {str(e)[:160]}")
+            rec["error"] = f"generate: {e}"
+            chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
+            chat_has_context = False
+            next_strategy = "RESET_FRESH"
+            continue
+        t_gen = time.time() - t_gen_start
+
+        if jdir:
+            save_debug_async(cand, jdir / f"attempt{n}")
+
+        # Agent #6 ตรวจ QA เทียบภาพ Raw + เช็กลิสต์ 3 แผนก + ล็อกหน้า/หลัง + ชี้พิกัดรอยยับจริง
+        set_step(f"{agent_tag}_agent6_qa_attempt_{n}")
+        t_board_start = time.time()
+        board_img = make_inspection_board(src_img, cand)
+        board_part = pack_contents_fast([board_img], jpeg_quality=95)[0]
+        color_info = measure_garment_color_drift(src_img, cand)
+        wrinkle_info = measure_wrinkle_telemetry(cand, assume_white_bg=True, garment_category=g_cat)
+        t_board = time.time() - t_board_start
+        if jdir:
+            save_debug_async(board_img, jdir / f"qa_board_attempt{n}")
+
+        t_qa_start = time.time()
+        try:
+            v = run_agent6_qa(
+                board_part, pattern, textile, logo, tech_pack,
+                v_type, g_cat, color_info["summary"], wrinkle_info["summary"], meter,
+            )
+            t_qa = time.time() - t_qa_start
+            sc = calc_score(v)
+            passed = is_hard_pass(v)
+            latest_v = v
+
+            print(
+                f"\n📋 [{agent_tag} | {job_label} | QA #{n}/{max_attempts}] Score: {sc}/10 (Raw: {raw_total(v)}/100) | ViewMatch: {v.view_side_match} | Critical: {v.critical_defect} | Pass: {passed} | Cat: {v_type.upper()}/{g_cat} | Size: {target_img_size}\n"
+                f"   ├─ ⏱️ เวลา      : gen={t_gen:.1f}s | board={t_board:.2f}s | qa={t_qa:.1f}s\n"
+                f"   ├─ 🎨 วัดค่าสี   : {color_info['summary']}\n"
+                f"   ├─ 📐 วัดความยับ : {wrinkle_info['summary']}\n"
+                f"   ├─ 🔍 รอยยับที่เห็น: {v.wrinkle_locations_seen}\n"
+                f"   ├─ คะแนนย่อย  : Pose0°={v.alignment_symmetry_pts}/25 | Taut3D={v.anatomy_3d_depth_pts}/25 | Logo/Color={v.pattern_logo_fidelity_pts}/25 | BG={v.clean_white_studio_pts}/25\n"
+                f"   ├─ โซน A (ขอบเอว/สาย/แขน/คอ) : {v.zone_collar_neck_tag}\n"
+                f"   ├─ โซน B (มุม 0°/หน้า-หลัง/3D): {v.zone_straps_symmetry}\n"
+                f"   ├─ โซน C (โลโก้/สี/150MP ผ้า) : {v.zone_logo_typography}\n"
+                f"   ├─ ล็อกส่วนที่ผ่านแล้ว        : {v.locked_elements_to_keep}\n"
+                f"   └─ คำสั่งแก้                  : {v.surgical_fix_command}\n"
+            )
+        except Exception as e:
+            if SHUTTING_DOWN.is_set() or "server_shutting_down" in str(e):
+                raise
+            print(f"⚠️ [{job_label} | Attempt #{n}] QA error: {str(e)[:200]}")
+            rec["error"] = f"verify: {e}"
+            if best_img is None:
+                best_img = cand
+            continue
+
+        rec["score"] = sc
+        rec["timings"] = {"gen": round(t_gen, 2), "board": round(t_board, 2), "qa": round(t_qa, 2)}
+        rec["color_metrics"] = {k: color_info[k] for k in ("origL", "genL", "dL", "da", "db", "dChroma", "is_neutral_white", "drift_detected")}
+        rec["wrinkle_metrics"] = {k: wrinkle_info[k] for k in ("wei", "p95", "wb_p95", "tex", "ratio", "wrinkle_detected", "band_wrinkled", "status")}
+        rec["verdict"] = v.model_dump()
+        rec["qa_ticket"] = format_qa_ticket(v, n, view_type=v_type)
+
+        cand_rank = (passed, bool(v.view_side_match), not v.critical_defect, raw_total(v))
+        best_rank = (
+            (is_hard_pass(best_v), bool(best_v.view_side_match), not best_v.critical_defect, raw_total(best_v))
+            if best_v is not None else (-1, -1, -1, -1)
+        )
+        if best_v is None or cand_rank > best_rank:
+            best_img, best_v, best_score = cand, v, sc
+            no_improve_streak = 0
+        else:
+            no_improve_streak += 1
+            print(f"↩️ [{job_label} | Rollback] รอบที่ {n} ({sc}/10) ไม่ดีกว่ารอบที่ดีที่สุด ({best_score}/10)")
+
+        if passed:
+            break
+        if no_improve_streak >= 2 and best_img is not None:
+            print(f"⏹️ [{job_label}] หยุดวนซ้ำอัตโนมัติ (ไม่ดีขึ้น 2 รอบติด) -> ส่งมอบรอบที่ดีที่สุด ({best_score}/10)")
+            break
+
+        # วางแผนกลยุทธ์รอบถัดไป (ถ้าพลิกด้านหน้า/หลัง ให้บังคับ RESET_FRESH ทันที; ถ้าโครงดีแล้วให้รีทัชเฉพาะจุด)
+        if n < max_attempts:
+            strap_dup = is_strap_duplication_failure(v)
+            cur_structure_good = (
+                bool(v.view_side_match)
+                and v.alignment_symmetry_pts >= 21
+                and v.anatomy_3d_depth_pts >= 14
+                and v.clean_white_studio_pts >= 20
+                and not strap_dup
+            )
+            best_structure_good = (
+                best_v is not None
+                and bool(best_v.view_side_match)
+                and best_v.alignment_symmetry_pts >= 21
+                and best_v.anatomy_3d_depth_pts >= 14
+                and best_v.clean_white_studio_pts >= 20
+                and not is_strap_duplication_failure(best_v)
+            )
+
+            if cur_structure_good and no_improve_streak == 0:
+                next_strategy = "REFINE_IN_CHAT"
+            elif best_structure_good and no_improve_streak >= 1:
+                next_strategy = "REFINE_FROM_BEST"
+            else:
+                next_strategy = "RESET_FRESH"
+
+            rec["next_strategy"] = next_strategy
+
+    return best_img, best_v, best_score, attempts
