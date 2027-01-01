@@ -24,7 +24,10 @@ class PatternSpec(BaseModel):
     strap_or_sleeve_spec: str                   # นับจุดเย็บสายด้านที่เห็นจริง (front หรือ back) / รายละเอียดแขนเสื้อ / "N/A" สำหรับกางเกง
     structural_details: str                     # ตะเข็บ กระเป๋าข้าง รอยผ่าชาย ขอบเอว/ขอบยาง ขอบในคอ (Viewer's Left vs Right)
     wrinkle_hotspots: str                       # จุดที่ยับ/ย่นในภาพดิบและต้องดึงให้ตึงเรียบ 100%
-
+    is_asymmetrical_cut: bool = False           # True ถ้าดีไซน์/กระเป๋า/สาย/ขอบกุ๊น/ตะเข็บซ้าย-ขวาต่างกัน
+    is_asymmetrical_silhouette: bool = False    # True เฉพาะเมื่อรูปทรงโครงเสื้อไม่สมมาตรจริง (เช่น ไหล่เดียว/ชายเฉียง — ไม่นับแค่ขอบกุ๊นต่างสี)
+    has_intentional_structure: bool = False     # True ถ้ามีรอยพับโดยดีไซน์ (จีบพลีท, ปล้องเสื้อ Puffer, รูดสม็อก, ระบายจับจีบ)
+    strap_or_sleeve_spec: str                   # นับจุดเย็บสายด้านที่เห็นจริง (front หรือ back) / รายละเอียดแขนเสื้อ / "N/A" สำหรับกางเกง
 
 # ================================================================
 # Agent #2: Color, Undertone & Textile Spec
@@ -35,7 +38,9 @@ class TextileSpec(BaseModel):
     base_color_spec: str                        # สีหลัก อันเดอร์โทน ความสว่าง ความอิ่มสี และลายพิมพ์/สีทูโทนซ้าย-ขวา
     trim_and_stitch_colors: str                 # สีขอบกุ๊น สีด้ายเย็บ flatlock/coverstitch และสีซับใน/ขอบในคอหรือขอบเอว
     color_traps_to_avoid: str                   # ข้อควรระวังเรื่องสีเพี้ยนเมื่ออยู่บนพื้นขาว #FFFFFF
-
+    is_white_or_offwhite: bool = False          # True ถ้าตัวชุดเป็นสีขาว/ออฟไวท์ (ห้ามกดสีหม่นเป็นเทาบน #FFFFFF)
+    is_busy_pattern_or_gloss: bool = False      # True ถ้าเป็นลายพิมพ์ถี่ทั้งตัว (พราง/สก็อต/ลายทางถี่/จุด), หนังแก้วเงาจัด, เลื่อม, หรือลูกไม้ตาข่าย
+    base_color_spec: str                        # สีหลัก อันเดอร์โทน ความสว่าง ความอิ่มสี และลายพิมพ์/สีทูโทนซ้าย-ขวา
 
 # ================================================================
 # Agent #3: Brand, Logo & Micro-Text Inventory
@@ -79,9 +84,9 @@ class Verdict(BaseModel):
 # ================================================================
 def normalize_garment_category(raw_cat: str) -> str:
     c = (raw_cat or "").lower().strip()
-    if c == "bottom":
+    if c in ("bottom", "skirt", "shorts", "biker_shorts", "leggings", "pants", "trousers", "jeans"):
         return "bottom"
-    if c in ("sleeved_top", "sleeved", "tshirt", "t-shirt", "shirt", "jacket", "hoodie"):
+    if c in ("sleeved_top", "sleeved", "tshirt", "t-shirt", "shirt", "jacket", "hoodie", "sweatshirt", "polo", "puffer"):
         return "sleeved_top"
     return "sleeveless_top"
 
@@ -117,26 +122,94 @@ def is_hard_pass(v: Verdict) -> bool:
     )
 
 
+def _is_negated_or_pass_clause(text: str, start_idx: int) -> bool:
+    """ตรวจว่าคีย์เวิร์ดอยู่หลังคำปฏิเสธในประโยคย่อยเดียวกันหรือไม่ (เช่น 'no double strap', 'not duplicated')"""
+    import re
+    prefix = text[max(0, start_idx - 32):start_idx]
+    # ตัดเฉพาะส่วนหลังเครื่องหมายวรรคตอนล่าสุดเพื่อดูเฉพาะอนุประโยคเดียวกัน
+    clause_prefix = re.split(r"[.;:!?\n]", prefix)[-1]
+    return bool(re.search(
+        r"\b(?:no|not|without|zero|never|free\s+of|avoid(?:ed)?|removed?)\s+(?:\w+\s+){0,2}$",
+        clause_prefix,
+    ))
+
+
 def is_strap_duplication_failure(v: Verdict) -> bool:
     if v is None:
         return False
-    blob = f"{v.zone_collar_neck_tag} {v.problems} {v.surgical_fix_command}".lower()
-    keywords = (
-        "double strap", "two parallel", "extra strap", "extra thin", "extra inner",
-        "duplicated", "merge the two", "merge the double", "second loop",
-        "hallucinated double", "two front anchor", "two back anchor", "two rear anchor", "two straps",
+    import re
+    parts = []
+    zone_a = (getattr(v, "zone_collar_neck_tag", "") or "").strip()
+    if zone_a and not zone_a.lower().startswith("pass"):
+        parts.append(zone_a)
+    for fld in ("problems", "surgical_fix_command"):
+        val = (getattr(v, fld, "") or "").strip()
+        if val:
+            parts.append(val)
+    if not parts:
+        return False
+
+    blob = " | ".join(parts).lower()
+    patterns = (
+        r"\bdouble\s+(?:strap|loop)s?\b",
+        r"\btwo\s+parallel\b",
+        r"\bextra\s+(?:strap|thin|inner)\b",
+        r"\bduplicated\b",
+        r"\bmerge\s+the\s+(?:two|double)\b",
+        r"\bsecond\s+loop\b",
+        r"\bhallucinated\s+double\b",
+        r"\btwo\s+(?:front|back|rear)\s+anchors?\b",
+        r"\btwo\s+straps\b(?!\s+(?:total|match|matching|present|per|are\s+correct|correctly))",
     )
-    return any(k in blob for k in keywords)
+    for pat in patterns:
+        for m in re.finditer(pat, blob):
+            if not _is_negated_or_pass_clause(blob, m.start()):
+                # ยกเว้นประโยคยืนยันที่ระบุชัดเจนว่าตรงต้นฉบับ (matching LEFT / identical)
+                tail = blob[m.end():m.end() + 30]
+                if pat.startswith(r"\btwo\s+straps") and re.search(r"match(?:ing|es)?\s+left|correct", tail):
+                    continue
+                return True
+    return False
 
 
 def has_reported_wrinkles(v: Verdict) -> bool:
     if v is None:
         return False
+    import re
     w = (getattr(v, "wrinkle_locations_seen", "") or "").strip().lower()
     if not w:
         return False
-    clean_prefixes = ("none", "no wrinkle", "no visible wrinkle", "100% smooth", "smooth", "n/a")
-    return not any(w.startswith(p) for p in clean_prefixes)
+
+    # ล้างวลีปฏิเสธรอยยับที่เป็นคำยืนยันว่า "เรียบ" ออกก่อนตรวจคำที่เหลือ (รองรับ 'no ripples at waistband', 'zero shadows')
+    _noun = r"(?:wrinkle|crease|ripple|fold|pucker|wave|lump|shadow|tension\s+line|fold\s+line|crease\s+line)s?"
+    _zone = r"(?:\s+(?:at|on|along|across|in|around|near)\s+(?:the\s+)?(?:waistband|underband|hem|hemline|chest|back|crotch|glutes?|under-glutes?|inner\s+thighs?|torso|body|seams?|sleeves?|straps?|collar|surface|panel|anywhere))?"
+    cleaned = re.sub(
+        rf"\b(?:none|n/a|not\s+applicable|zero|no)\s*(?:visible\s+|remaining\s+|major\s+|minor\s+|faint\s+|slight\s+)?"
+        rf"{_noun}"
+        rf"(?:\s+(?:or|nor|and|/)\s+(?:visible\s+|remaining\s+)?{_noun})*"
+        rf"{_zone}"
+        rf"(?:\s+visible|\s+detected|\s+seen|\s+found|\s+remaining|\s+present|\s+elsewhere)*\b",
+        " ",
+        w,
+    )
+    cleaned = re.sub(
+        r"\b(?:100%\s*smooth|wrinkle[- ]free|crease[- ]free|ripple[- ]free|spotless(?:\s+surface)?|"
+        r"flawless(?:\s+surface)?|smooth(?:\s+and\s+(?:taut|clean|even))?|clean(?:\s+and\s+smooth)?|"
+        r"no\s+issues?|none|n/a)\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(r"[\s,;:.!?\-—/|()]+", " ", cleaned).strip()
+    if not cleaned:
+        return False
+    # ถ้าเหลือแค่คำชมสั้นๆ ที่ไม่มีสัญญาณตำหนิจริง
+    defect_hints = (
+        "wrinkle", "crease", "ripple", "fold", "pucker", "wave", "wavy", "lump", "bump",
+        "uneven", "gather", "bunch", "tension", "shadow", "trough", "cv_detected",
+        "left", "right", "center", "waistband", "underband", "crotch", "glute", "thigh",
+        "chest", "back", "hem", "sleeve", "seam", "slight", "minor", "faint", "visible",
+    )
+    return any(h in cleaned for h in defect_hints)
 
 
 def format_qa_ticket(v: Verdict, attempt_num: int, view_type: str = "front") -> str:

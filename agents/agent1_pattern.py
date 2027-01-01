@@ -43,9 +43,11 @@ Return concise JSON:
 1. garment_type: Exact apparel type & side (e.g., "{v_type} view of asymmetrical sports bra", "{v_type} view of ribbed high-waisted biker shorts", "{v_type} view of cropped boxy short-sleeve tee").
 2. fit_type: Strictly "fitted_compression" (activewear bras, leggings, biker shorts, fitted tanks) OR "relaxed_structured" (boxy/relaxed tees, shirts, jackets).
 3. is_asymmetrical_cut: Boolean — true ONLY if Viewer's Left and Viewer's Right differ intentionally in cut, strap width, diagonal seam/slit, single-side pocket, or asymmetrical color-blocking.
-4. strap_or_sleeve_spec: {strap_q}
-5. structural_details: Max 55 words detailing Viewer's Left vs Right seams, {v_type} neckline/collar height, waistband/underband structure, drop-in pockets, rear yoke/scrunch/clasp (if back), hem slits, and inner rim/lining shape. Ignore removable paper hangtags.
-6. wrinkle_hotspots: List EVERY exact zone in IMAGE 1 that shows {wrinkle_examples} that MUST be pulled 100% smooth and taut (specify Viewer's Left / Center / Viewer's Right)."""
+4. is_asymmetrical_silhouette: Boolean — true ONLY if the OUTER SHAPE/SILHOUETTE differs left-to-right (e.g., one-shoulder strap, slanted hem, single protruding cargo pocket); false if only trim/panel colors differ on a symmetrical cut.
+5. has_intentional_structure: Boolean — true ONLY if the garment has intentional 3D repeating folds/baffles by design (e.g., knife pleats, quilted puffer baffles, smocking, ruching, gathers, ruffled tiers).
+6. strap_or_sleeve_spec: {strap_q}
+7. structural_details: Max 55 words detailing Viewer's Left vs Right seams, {v_type} neckline/collar height, waistband/underband structure, drop-in pockets, rear yoke/scrunch/clasp (if back), hem slits, and inner rim/lining shape. Ignore removable paper hangtags.
+8. wrinkle_hotspots: List EVERY exact zone in IMAGE 1 that shows {wrinkle_examples} that MUST be pulled 100% smooth and taut (specify Viewer's Left / Center / Viewer's Right)."""
 
     resp, used_model = call_text_model(
         [plan_part, detail_part, prompt],

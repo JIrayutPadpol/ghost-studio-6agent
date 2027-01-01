@@ -51,9 +51,25 @@ from agents.agent7_ironer import run_agent7_ironer
 def _is_flat_sleeve_fail(v, g_cat: str) -> bool:
     if v is None or g_cat != "sleeved_top":
         return False
-    blob = f"{v.problems} {v.zone_collar_neck_tag} {v.zone_straps_symmetry}".lower()
-    return any(k in blob for k in ("splayed", "flat-lay", "flat lay", "40-45", "40-50"))
+    import re
+    parts = []
+    for fld in ("zone_collar_neck_tag", "zone_straps_symmetry"):
+        val = (getattr(v, fld, "") or "").strip()
+        if val and not val.lower().startswith("pass"):
+            parts.append(val)
+    probs = (getattr(v, "problems", "") or "").strip()
+    if probs:
+        parts.append(probs)
+    if not parts:
+        return False
 
+    blob = " | ".join(parts).lower()
+    for pat in (r"\bsplayed\b", r"\bflat[- ]lay\b", r"\b40[-–]45\b", r"\b40[-–]50\b"):
+        for m in re.finditer(pat, blob):
+            clause_prefix = re.split(r"[.;:!?\n]", blob[max(0, m.start() - 32):m.start()])[-1]
+            if not re.search(r"\b(?:no|not|without|zero|never|free\s+of)\s+(?:\w+\s+){0,2}$", clause_prefix):
+                return True
+    return False
 
 def run_6agent_pipeline(
     raw_img: Image.Image,
@@ -282,8 +298,15 @@ def run_6agent_pipeline(
         board_img = make_inspection_board(src_img, cand)
         board_part = pack_contents_fast([board_img], jpeg_quality=95)[0]
         color_info = measure_garment_color_drift(src_img, cand)
-        wrinkle_info = measure_wrinkle_telemetry(cand, assume_white_bg=True, garment_category=g_cat)
+        wrinkle_info = measure_wrinkle_telemetry(
+            cand, assume_white_bg=True, garment_category=g_cat,
+            is_asymmetrical_cut=bool(pattern.is_asymmetrical_cut),
+            is_asymmetrical_silhouette=bool(getattr(pattern, "is_asymmetrical_silhouette", False)),
+            has_intentional_structure=bool(getattr(pattern, "has_intentional_structure", False)),
+            is_busy_pattern_or_gloss=bool(getattr(textile, "is_busy_pattern_or_gloss", False)),
+        )
         t_board = time.time() - t_board_start
+        
         if jdir:
             save_debug_async(board_img, jdir / f"qa_board_attempt{n}")
 
@@ -549,7 +572,13 @@ def run_6agent_pipeline(
             board7 = make_inspection_board(src_img, iron_img)
             board7_part = pack_contents_fast([board7], jpeg_quality=95)[0]
             color7 = measure_garment_color_drift(src_img, iron_img)
-            wrinkle7 = measure_wrinkle_telemetry(iron_img, assume_white_bg=True, garment_category=g_cat)
+            wrinkle7 = measure_wrinkle_telemetry(
+                iron_img, assume_white_bg=True, garment_category=g_cat,
+                is_asymmetrical_cut=bool(pattern.is_asymmetrical_cut),
+                is_asymmetrical_silhouette=bool(getattr(pattern, "is_asymmetrical_silhouette", False)),
+                has_intentional_structure=bool(getattr(pattern, "has_intentional_structure", False)),
+                is_busy_pattern_or_gloss=bool(getattr(textile, "is_busy_pattern_or_gloss", False)),
+            )
             t7_board = time.time() - t7_board_start
             if jdir:
                 save_debug_async(board7, jdir / "qa_board_agent7")
@@ -618,8 +647,14 @@ def run_6agent_pipeline(
                 or wrinkle7.get("crotch_wrinkled")
             )
             actually_smoother = (new_w_score < old_w_score - 0.5)
-            qa_promoted_pass = (passed7 and (not is_hard_pass(best_v)) and new_w_score <= old_w_score + 0.3)
-
+            # ห้ามปล่อยผ่านภาพก๊อปเดิมที่ CV ยังจับรอยยับได้ — ยอมรับ qa_promoted_pass เฉพาะเมื่อลดความยับลงจริง (หรือไม่ได้ติด crotch_wrinkled) และภาพเปลี่ยนจริง
+            qa_promoted_pass = (
+                passed7
+                and (not is_hard_pass(best_v))
+                and (not wrinkle7.get("crotch_wrinkled"))
+                and (wrinkle7.get("cv_advisory_only") or (new_w_score < old_w_score - 0.3))
+            )
+            
             if safe_preserve and not wrinkle7.get("pose_twisted") and not wrinkle7.get("flat_sleeve_cv") and (
                 cv7_clean or actually_smoother or qa_promoted_pass
             ):

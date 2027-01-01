@@ -17,9 +17,10 @@ Always refer to sides as "Viewer's Left" and "Viewer's Right".
 Return concise JSON:
 1. fabric_type: Exact material texture & finish (e.g., "matte 4-way stretch nylon-spandex", "fine vertical ribbed knit activewear", "midweight combed cotton jersey", "trompe-l'oeil printed stretch denim").
 2. is_white_or_offwhite: Boolean — true if the main garment body is white, off-white, or pale cream.
-3. base_color_spec: Exact hue, warm/cool undertone, saturation, and Viewer's Left vs Right color-blocking, stripes, or print pattern. If white/off-white photographed in dim indoor room light, explicitly specify "crisp clean studio white/off-white on #FFFFFF (never muddy grey)".
-4. trim_and_stitch_colors: COLORS ONLY (no strap counts!) — exact colors of strap/armhole/pocket/waistband trims, flatlock/coverstitch thread colors, and visible inner lining/inner waistband rim color.
-5. color_traps_to_avoid: 1 short sentence naming the biggest color shift risk on #FFFFFF (e.g., "do not darken off-white into grey" or "keep muted dusty rose from shifting neon orange/coral")."""
+3. is_busy_pattern_or_gloss: Boolean — true if the fabric has all-over dense camo/leopard/floral/tie-dye print, fine repeating pinstripes, plaid/tartan grid, polka dots, high-contrast 50/50 split panels, glossy patent leather/vinyl specular finish, metallic sequin/glitter, or sheer lace/mesh eyelets.
+4. base_color_spec: Exact hue, warm/cool undertone, saturation, and Viewer's Left vs Right color-blocking, stripes, or print pattern. If white/off-white photographed in dim indoor room light, explicitly specify "crisp clean studio white/off-white on #FFFFFF (never muddy grey)".
+5. trim_and_stitch_colors: COLORS ONLY (no strap counts!) — exact colors of strap/armhole/pocket/waistband trims, flatlock/coverstitch thread colors, and visible inner lining/inner waistband rim color.
+6. color_traps_to_avoid: 1 short sentence naming the biggest color shift risk on #FFFFFF (e.g., "do not darken off-white into grey" or "keep muted dusty rose from shifting neon orange/coral")."""
 
     resp, used_model = call_text_model(
         [plan_part, detail_part, prompt],
