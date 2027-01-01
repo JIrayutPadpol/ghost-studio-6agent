@@ -198,7 +198,25 @@ def run_6agent_pipeline(
                 print(f"🔄 [{job_label} | Strategy: RESET_FRESH] ล้างห้องแชตถ่ายใหม่จากภาพ Raw ({v_type.upper()} | {target_img_size})")
                 chat = create_photographer_chat(src_img, v_type, garment_category=g_cat, image_size=target_img_size)
                 chat_has_context = False
-            if latest_v is not None and is_strap_duplication_failure(latest_v):
+            if latest_v is not None and not bool(getattr(latest_v, "view_side_match", True)):
+                if is_back and g_cat == "sleeveless_top":
+                    qa_fb = (
+                        "CLEAN 3D BACK-VIEW RETRY DIRECTIVE: Sculpt a true 3D hollow ghost-mannequin REAR upper torso "
+                        "(NEVER a flat 2D table cutout and NEVER protruding front bust cups!). "
+                        "Erase 100% of any circular pressed-through front bra-pad impressions from IMAGE 1, pull the fabric drum-tight over a smooth convex 3D upper-back cylindrical shell, "
+                        "curve both shoulder peaks smoothly over the shoulders in 3D at the exact same Y-height, and keep the bottom underband perfectly level with subtle 3D curvature."
+                    )
+                elif is_back:
+                    qa_fb = (
+                        f"CLEAN 3D BACK-VIEW RETRY DIRECTIVE: Render strictly the REAR / BACK view of this {g_cat} on a true 3D hollow ghost mannequin at 0° "
+                        "(NEVER flip to front view, NEVER add front chest/bust cups or front fly contours, and NEVER output a flat 2D cutout)."
+                    )
+                else:
+                    qa_fb = (
+                        f"CLEAN 3D FRONT-VIEW RETRY DIRECTIVE: Render strictly the FRONT view of this {g_cat} on a true 3D hollow ghost mannequin at 0° "
+                        "(NEVER flip to a back view and NEVER output a flat 2D cutout)."
+                    )
+            elif latest_v is not None and is_strap_duplication_failure(latest_v):
                 qa_fb = (
                     "CLEAN RETRY DIRECTIVE: Draw EXACTLY ONE single continuous strap per front/back anchor point "
                     "(matching Dept 1 strap count), with BOTH shoulder peaks curving softly in 3D at the EXACT same horizontal Y-height. "
@@ -288,19 +306,29 @@ def run_6agent_pipeline(
             )
             t_qa = time.time() - t_qa_start
 
-            # --- CV Structural Hard-Gate: จับกางเกงยืนบิด & เสื้อแขนกาง 2D ทันที (บังคับ RESET_FRESH) ---
+            # --- CV Structural Hard-Gate: จับกางเกงยืนบิด / ชายบราเอียง / เสื้อแขนกาง 2D ทันที (บังคับ RESET_FRESH) ---
             if cv_twisted:
                 v.alignment_symmetry_pts = min(v.alignment_symmetry_pts, 10)
                 v.critical_defect = True
-                v.zone_straps_symmetry = (
-                    f"FAIL: Twisted/hip-popped contrapposto pose detected by CV "
-                    f"(SymIoU={wrinkle_info.get('pose_iou')}, HemDiff={wrinkle_info.get('hem_diff_pct')}%, WaistTilt={wrinkle_info.get('wb_tilt_pct')}%)."
-                )
-                v.problems = "Twisted hip-popped pose / uneven leg hems and tilted waistband."
-                v.surgical_fix_command = (
-                    "REGENERATE STRAIGHT 0° SYMMETRICAL STANDING POSE: Both hips must have IDENTICAL left/right width, "
-                    "waistband strictly horizontal (0° tilt), and both leg hems at the EXACT same Y-height — ZERO weight shift or contrapposto twist!"
-                )
+                if g_cat == "bottom":
+                    v.zone_straps_symmetry = (
+                        f"FAIL: Twisted/hip-popped contrapposto pose detected by CV "
+                        f"(SymIoU={wrinkle_info.get('pose_iou')}, HemDiff={wrinkle_info.get('hem_diff_pct')}%, WaistTilt={wrinkle_info.get('wb_tilt_pct')}%)."
+                    )
+                    v.problems = "Twisted hip-popped pose / uneven leg hems and tilted waistband."
+                    v.surgical_fix_command = (
+                        "REGENERATE STRAIGHT 0° SYMMETRICAL STANDING POSE: Both hips must have IDENTICAL left/right width, "
+                        "waistband strictly horizontal (0° tilt), and both leg hems at the EXACT same Y-height — ZERO weight shift or contrapposto twist!"
+                    )
+                else:
+                    v.zone_straps_symmetry = (
+                        f"FAIL: Crooked/tilted bottom hem detected by CV (HemDiff={wrinkle_info.get('hem_diff_pct')}% > 1.6%)."
+                    )
+                    v.problems = "Tilted/uneven bottom underband hem (crooked 2D cutout alignment)."
+                    v.surgical_fix_command = (
+                        "REGENERATE STRAIGHT 0° SYMMETRICAL 3D STANDING POSE: Align both shoulder peaks at the EXACT same horizontal Y-height, "
+                        "keep the bottom underband strictly horizontal and level left-to-right with gentle 3D curvature — ZERO crooked tilt or flat 2D cutout!"
+                    )
             elif cv_flat_sleeve:
                 v.anatomy_3d_depth_pts = min(v.anatomy_3d_depth_pts, 10)
                 v.critical_defect = True
@@ -590,9 +618,10 @@ def run_6agent_pipeline(
                 or wrinkle7.get("crotch_wrinkled")
             )
             actually_smoother = (new_w_score < old_w_score - 0.5)
+            qa_promoted_pass = (passed7 and (not is_hard_pass(best_v)) and new_w_score <= old_w_score + 0.3)
 
             if safe_preserve and not wrinkle7.get("pose_twisted") and not wrinkle7.get("flat_sleeve_cv") and (
-                cv7_clean or actually_smoother
+                cv7_clean or actually_smoother or qa_promoted_pass
             ):
                 best_img, best_v, best_score = iron_img, v7, sc7
                 rec7["accepted"] = True

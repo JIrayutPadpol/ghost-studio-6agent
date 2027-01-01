@@ -97,7 +97,9 @@ def run_agent6_qa(
         )
         wrinkle_zones_hint = "rear straps, upper back, mid-back, rear side seams, rear elastic underband (left/center/right)"
         kill_switch = (
-            "BACK-VIEW KILL-SWITCH: Flipped to front view / protruding front bust cups, pressed-through front cup lumps, flat-lay creases, rear underband puckering, flat 2D cut shoulder tops, or ruler-straight flat bottom band -> score <= 12 (<= 7 if flat 2D or flipped), critical_defect=true!"
+            "BACK-VIEW KILL-SWITCH: Flipped to front view / protruding front bust cups, visible circular pressed-through front bra-pad lumps/impressions on the back panel, "
+            "flat 2D straight-cut shoulder tops (lacking 3D arch), tilted/uneven bottom hem, or ruler-straight flat 2D bottom band -> MUST FAIL (anatomy_3d_depth_pts <= 8, critical_defect=true)! "
+            "Flat-lay creases or rear underband puckering -> score <= 12, critical_defect=true!"
         )
     else:
         zone_a_rule = (

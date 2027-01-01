@@ -8,8 +8,13 @@ ORIENT_PROMPT = """Inspect this garment photo and determine:
 2. Its garment category.
 3. Whether the photograph clearly shows the FRONT side or the BACK (REAR) side of the garment.
 
+CRITICAL ROTATION GUARDRAIL (PREVENT ACCIDENTAL 180° UPSIDE-DOWN FLIPS):
+- Customer photos are almost always upright (0°) or sideways (90°/270°).
+- NEVER return 180 unless you see UNMISTAKABLE proof that the garment is upside down (e.g., shoulder straps/collar/waistband are at the BOTTOM edge AND printed letters/numbers are clearly upside down).
+- Back-view sports bras, racerbacks, and cropped tops often have a narrower bottom underband than the upper shoulders or patches near the hem/yoke — do NOT confuse an upright garment with an upside-down one! If there is ANY doubt between 0 and 180, ALWAYS return 0.
+
 Return JSON:
-1. coarse_rotation_clockwise: Integer (0, 90, 180, or 270) clockwise rotation needed.
+1. coarse_rotation_clockwise: Integer (0, 90, 180, or 270) clockwise rotation needed. Default to 0 when uncertain between 0 and 180.
 2. fine_tilt_degrees: Float (-25.0 to +25.0) fine clockwise tilt to make the shoulders/underband/waistband horizontal.
 3. garment_category: String, strictly ONE of:
    - "bottom": shorts, biker shorts, leggings, pants, skirts.
@@ -25,7 +30,7 @@ Return JSON:
 
 def run_orient(raw_img: Image.Image, meter: Meter) -> OrientationPlan:
     small = raw_img.copy()
-    small.thumbnail((512, 512), Image.Resampling.BILINEAR)
+    small.thumbnail((768, 768), Image.Resampling.LANCZOS)
     resp, used_model = call_text_model(
         [small, ORIENT_PROMPT],
         config=make_json_config(OrientationPlan, temperature=0.0, thinking_budget=ORIENT_THINKING_BUDGET),

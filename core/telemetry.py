@@ -121,11 +121,15 @@ def measure_garment_color_drift(orig: Image.Image, gen: Image.Image) -> dict:
 
 
 def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, garment_category: str = "bottom") -> dict:
-    """วัดความยับทั้งตัว (WEI, BodyP95) + แยกวัดเฉพาะโซนขอบเอว/ขอบยางล่าง (BandP95) พร้อมแปลง Pillow LAB int8 ถูกต้อง"""
+    """วัดความยับทั้งตัว (WEI, BodyP95) + แยกวัดเฉพาะโซนขอบเอว/ขอบยางล่าง/ใต้ก้น + จับท่ายืนบิด/ชายเอียง/แขนกาง 2D"""
     if np is None:
         return {
-            "wei": 0.0, "p95": 0.0, "wb_p95": 0.0, "tex": 2.0, "ratio": 1.5,
+            "wei": 0.0, "p95": 0.0, "wb_p95": 0.0,
+            "crotch_p95": 0.0, "crotch_p98": 0.0, "dark_trough_p98": 0.0,
+            "pose_iou": 1.0, "hem_diff_pct": 0.0, "wb_tilt_pct": 0.0, "top_wh_ratio": 0.0,
+            "tex": 2.0, "ratio": 1.5,
             "wrinkle_detected": False, "band_wrinkled": False,
+            "crotch_wrinkled": False, "pose_twisted": False, "flat_sleeve_cv": False,
             "status": "UNAVAILABLE (numpy not installed)",
             "summary": "WrinkleTelemetry -> N/A (numpy not installed)",
         }
@@ -173,7 +177,17 @@ def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, ga
         np.abs(_blur_u8(a_ch, 1.5) - _blur_u8(a_ch, 10.0)),
         np.abs(_blur_u8(b_ch, 1.5) - _blur_u8(b_ch, 10.0)),
     )
-    shading_mask = inner_mask & (chroma_edge < 4.0)
+
+    # กรองขอบกราฟิก/แพตช์/กุ๊นขาว-ดำความต่างแสงจัด (Chroma = 0 ทั้งคู่เลยหลุด chroma_edge) ออกไม่ให้โดนนับเป็นรอยยับ
+    gx = np.abs(np.diff(L, axis=1, prepend=L[:, :1]))
+    gy = np.abs(np.diff(L, axis=0, prepend=L[:1, :]))
+    luma_grad = np.hypot(gx, gy)
+    sharp_px = (luma_grad > 8.5).astype(np.float32) * 255.0
+    sharp_graphic = _blur_u8(sharp_px, 6.0) > 18.0
+
+    shading_mask = inner_mask & (chroma_edge < 4.0) & (~sharp_graphic)
+    if shading_mask.sum() < max(300, int(inner_mask.sum() * 0.25)):
+        shading_mask = inner_mask & (chroma_edge < 4.0)
     if shading_mask.sum() < 300:
         shading_mask = inner_mask
 
@@ -242,6 +256,12 @@ def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, ga
         elif g_cat == "sleeveless_top":
             band_label = "Underband"
             band_mask[:int(y0 + span * 0.72), :] = False
+            # ตรวจชายขอบล่างบราเอียง/เบี้ยวแบบภาพวางพื้น (2D flat-lay cutout)
+            crop_fg = fg_mask[y0:y1 + 1, x0:x1 + 1]
+            hem_l = np.where(crop_fg[int(span * 0.60):, int(span_x * 0.10):int(span_x * 0.30)])[0]
+            hem_r = np.where(crop_fg[int(span * 0.60):, int(span_x * 0.70):int(span_x * 0.90)])[0]
+            if len(hem_l) and len(hem_r):
+                hem_diff_pct = round(abs(float(np.percentile(hem_l, 95)) - float(np.percentile(hem_r, 95))) / span * 100.0, 2)
         else:
             band_label = "LowerTorso"
             band_mask[:int(y0 + span * 0.55), :] = False
@@ -259,13 +279,16 @@ def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, ga
     )
     body_wrinkled = (not is_coarse_denim) and (p95 > 4.2 or wei > 2.3)
     wrinkle_detected = band_wrinkled or body_wrinkled or crotch_wrinkled
-    pose_twisted = (g_cat == "bottom") and (pose_iou < 0.95 or hem_diff_pct > 1.2 or wb_tilt_pct > 1.0)
+    pose_twisted = (
+        (g_cat == "bottom" and (pose_iou < 0.95 or hem_diff_pct > 1.2 or wb_tilt_pct > 1.0))
+        or (g_cat == "sleeveless_top" and hem_diff_pct > 1.6)
+    )
     flat_sleeve_cv = (g_cat == "sleeved_top") and (top_wh_ratio >= 1.34)
 
     if pose_twisted:
         flags.append(
             f"POSE_TWISTED_DETECTED (SymIoU={pose_iou:.3f}, HemDiff={hem_diff_pct:.1f}%, WaistTilt={wb_tilt_pct:.1f}% "
-            "-> MUST stand straight 0° symmetrical, NOT hip-popped/twisted!)"
+            "-> MUST stand straight 0° symmetrical with level horizontal hem, NOT tilted/hip-popped!)"
         )
     if flat_sleeve_cv:
         flags.append(
@@ -297,10 +320,12 @@ def measure_wrinkle_telemetry(img: Image.Image, assume_white_bg: bool = True, ga
         flags.append(f"PLASTIC_CGI_WARNING (Texture={tex:.2f}L* < {tex_min:.2f} -> restore 150MP weave grain & stitches)")
 
     status = "; ".join(flags) if flags else "SMOOTH_AND_REALISTIC"
-    extra_str = (
-        f", CrotchP95/98={crotch_p95:.2f}/{crotch_p98:.2f}L*, DarkFoldP98={dark_trough_p98:.2f}L*, SymIoU={pose_iou:.3f}, HemDiff={hem_diff_pct:.1f}%"
-        if g_cat == "bottom" else (f", TopW/H={top_wh_ratio:.2f}" if g_cat == "sleeved_top" else "")
-    )
+    if g_cat == "bottom":
+        extra_str = f", CrotchP95/98={crotch_p95:.2f}/{crotch_p98:.2f}L*, DarkFoldP98={dark_trough_p98:.2f}L*, SymIoU={pose_iou:.3f}, HemDiff={hem_diff_pct:.1f}%"
+    elif g_cat == "sleeved_top":
+        extra_str = f", TopW/H={top_wh_ratio:.2f}"
+    else:
+        extra_str = f", HemDiff={hem_diff_pct:.1f}%"
     summary = (
         f"WrinkleTelemetry -> WEI={wei:.2f}L*, BodyP95={p95:.2f}L*, {band_label}P95={wb_p95:.2f}L*{extra_str}, "
         f"Texture={tex:.2f}L*, Tex/WEI={ratio:.2f} | Status: {status}"

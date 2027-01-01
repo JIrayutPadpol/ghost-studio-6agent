@@ -117,8 +117,9 @@ def build_fresh_shot_prompt(
     else:
         if is_back:
             lines.append(
-                "TASK: Stretch this REAR/BACK sleeveless top from IMAGE 1 100% DRUM-TIGHT along every seam onto an invisible standing REAR upper torso with broad smooth cylindrical shading only "
-                "(ZERO rear underband puckering, ZERO back creases, ZERO front cup lumps, gently curved 3D bottom band, level 3D rounded shoulder peaks, and ONLY a slim 4-6mm shaded curved rear neckline rim)."
+                "TASK: Sculpt this REAR/BACK sleeveless top from IMAGE 1 onto a smooth, convex 3D invisible standing REAR upper torso shell (NEVER a flat 2D cutout and NEVER front bust cups!). "
+                "ERASE 100% of any circular front bra-pad lumps/impressions pressing through the back fabric in IMAGE 1, pull the back panel and elastic underband 100% drum-tight with broad smooth cylindrical wrap-around shading only, "
+                "curve BOTH shoulder tops smoothly forward in 3D at the EXACT same Y-height (never cut flat 2D!), keep the bottom band perfectly horizontal with gentle 3D curvature, and show ONLY a slim 4-6mm shaded curved rear neckline rim."
             )
             lines.append(f"REAR STRAP LOCK (1 rear anchor = ONE single continuous 3D arch; NEVER duplicate into 2 straps): {pattern.strap_or_sleeve_spec}")
         else:
